@@ -130,3 +130,17 @@ bd prime                # Refresh Beads context
 
 **Architecture in one line:** issues live in a local Dolt DB; sync uses `refs/dolt/data` on your git remote; `.beads/issues.jsonl` is a passive export. See https://github.com/gastownhall/beads/blob/main/docs/core-concepts/sync-concepts.md for details and anti-patterns.
 <!-- END BEADS CODEX SETUP -->
+
+<!-- horizonui:start -->
+## UI: HorizonUI
+
+This project's UI uses HorizonUI (React: `@horizonloop/ui`; native: horizon-native, horizon-gpui or horizon-zgx).
+
+- Before writing UI, find the component: https://horizonui.dev/llms.txt lists them all; read its page at https://horizonui.dev/docs/components/<name>.md for props and examples. Use a component before hand-rolling markup.
+- Everything sits inside one `HorizonProvider` (theme `light` or `dark`, density). Check both themes.
+- Style your own markup with the `hz` token utilities (`bg-hz-surface`, `text-hz-fg-muted`, `rounded-hz-card`, `shadow-hz-2`), never raw colours or Tailwind's default palette.
+- A component rendered with no props shows demo content; pass real data props in app code.
+- The AI gradient (`ai-1` to `ai-3`) marks AI at work only: live agent activity, AI actions and suggestions. Never on data, settings or decoration.
+- Agents answering with UI: HorizonUI is an A2UI catalog (https://horizonui.dev/a2ui/v1/catalog.json); validate messages before sending.
+- Tools: the `@horizonloop/mcp` MCP server searches, reads, validates and renders HorizonUI (https://horizonui.dev/agents/).
+<!-- horizonui:end -->
