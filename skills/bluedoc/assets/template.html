@@ -73,6 +73,14 @@ a:hover { text-decoration-color: currentColor; }
 code { font-family: var(--mono); font-size: .86em; background: var(--code-bg); color: var(--fg); padding: .1em .38em; border-radius: 5px; overflow-wrap: anywhere; }
 button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 6px; }
+/* HorizonUI's own elements (everything under its .hz-root: a HorizonProvider and its portals) keep the
+   styles of its cascade layers: there the resets above, unlayered and so stronger than any layer, give way */
+:where(.hz-root) a { color: revert-layer; text-decoration-color: revert-layer; text-underline-offset: revert-layer; }
+:where(.hz-root) a:hover { text-decoration-color: revert-layer; }
+:where(.hz-root) code { font-family: revert-layer; font-size: revert-layer; background: revert-layer; color: revert-layer; padding: revert-layer;
+  border-radius: revert-layer; overflow-wrap: revert-layer; }
+:where(.hz-root) button { font: revert-layer; color: revert-layer; cursor: revert-layer; }
+:where(.hz-root) :focus-visible { outline: revert-layer; box-shadow: revert-layer; border-radius: revert-layer; }
 .bd-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 /* scrollbars: HorizonUI ScrollArea's thumb on every scroller, the window's too: a 6 px pill in a 10 px gutter, the
    text colour at 20 % (35 % hovered), no track, shown at rest. Chrome ignores the ::-webkit-scrollbar rules on an
