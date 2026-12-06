@@ -22,7 +22,6 @@ import http.client
 import json
 import shutil
 import subprocess
-import tempfile
 import threading
 import time
 import unittest
@@ -513,13 +512,11 @@ class SiteInChrome(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        cls.browser = Browser(cls.profile)
+        cls.browser = Browser()
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.browser.close()
-        shutil.rmtree(cls.profile, ignore_errors=True)
 
     def setUp(self) -> None:
         self.dev = StubDevServer()

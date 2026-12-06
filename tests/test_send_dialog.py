@@ -7,10 +7,7 @@ copies (Copy approval on Approve, Copy elsewhere) and the grey Copy is hidden (s
 (Answer it, the primary off) is tested in test_page_state."""
 from __future__ import annotations
 
-import shutil
-import tempfile
 import unittest
-from pathlib import Path
 
 from _support import TempHome
 from test_page_state import CHROME, GO, Browser, ChromePage, Tab
@@ -74,13 +71,11 @@ class NoAgent(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        cls.browser = Browser(cls.profile)
+        cls.browser = Browser()
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.browser.close()
-        shutil.rmtree(cls.profile, ignore_errors=True)
 
     def test_the_primary_copies_and_copy_hides(self) -> None:
         tmp = TempHome()

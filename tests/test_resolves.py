@@ -8,10 +8,7 @@ they were until a newer revision lists it again (res/page)."""
 from __future__ import annotations
 
 import json
-import shutil
-import tempfile
 import unittest
-from pathlib import Path
 from urllib.parse import quote
 
 from _support import Server, TempHome, load_json
@@ -62,13 +59,11 @@ class ResolvesInTheBuild(unittest.TestCase):
 class ResolvesOnThePage(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        cls.browser = Browser(cls.profile)
+        cls.browser = Browser()
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.browser.close()
-        shutil.rmtree(cls.profile, ignore_errors=True)
 
     def setUp(self) -> None:
         self.tmp = TempHome()

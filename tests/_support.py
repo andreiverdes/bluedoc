@@ -1,10 +1,12 @@
 """Shared paths and helpers for the bluedoc tests (stdlib only)."""
 from __future__ import annotations
 
+import atexit
 import http.client
 import json
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -27,12 +29,63 @@ EXAMPLE_STEMS = ("acme-orders", "acme-review-findings", "acme-saved-carts-plan",
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
+# what a run leaves in the temp folder: each TempHome and Chrome profile (scratch) goes as its test or class ends; the
+# rest, and each Chrome still running (on_exit), go when the run exits, a run stopped by SIGTERM (a timeout) too
+_SCRATCH: set[Path] = set()
+_ON_EXIT: list = []
+
+
+def scratch(prefix: str) -> Path:
+    """A new temp dir the run removes (unscratch, else when it exits)."""
+    d = Path(tempfile.mkdtemp(prefix=prefix)).resolve()
+    _SCRATCH.add(d)
+    return d
+
+
+def unscratch(d: Path) -> None:
+    """Remove d, again a few times while a process that just ended still lets go of its files."""
+    for _ in range(10):
+        shutil.rmtree(d, ignore_errors=True)
+        if not d.exists():
+            break
+        time.sleep(0.2)
+    _SCRATCH.discard(d)
+
+
+def on_exit(fn) -> None:
+    _ON_EXIT.append(fn)
+
+
+def off_exit(fn) -> None:
+    if fn in _ON_EXIT:
+        _ON_EXIT.remove(fn)
+
+
+def _sweep() -> None:
+    for fn in reversed(_ON_EXIT[:]):
+        try:
+            fn()
+        except Exception:   # noqa: BLE001 — the sweep goes on
+            pass
+    for d in list(_SCRATCH):
+        unscratch(d)
+
+
+def _stopped(signum, _frame) -> None:
+    _sweep()
+    os._exit(128 + signum)
+
+
+atexit.register(_sweep)
+if signal.getsignal(signal.SIGTERM) is signal.SIG_DFL:   # a stopped run (timeout's SIGTERM) runs no atexit: sweep, then go
+    signal.signal(signal.SIGTERM, _stopped)
+
 
 class TempHome:
     """A temp dir with a copy of the examples and its own BLUEDOC_HOME, for one test."""
 
     def __init__(self) -> None:
-        self.dir = Path(tempfile.mkdtemp(prefix="bluedoc-test-")).resolve()
+        self.dir = scratch("bluedoc-test-")
         self.home = self.dir / "home"
         self.home.mkdir()
         # Share talks to the stand-in gh (fixtures/gh_standin.py: acme-dev signed in with the gist scope, its gists in
@@ -52,13 +105,29 @@ class TempHome:
                               capture_output=True, text=True, timeout=timeout)
 
     def cleanup(self) -> None:
-        shutil.rmtree(self.dir, ignore_errors=True)
+        unscratch(self.dir)
 
 
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def end_group(proc: subprocess.Popen, wait: float = 5) -> None:
+    """End proc, started with start_new_session, and every process it started: SIGTERM to its group, then SIGKILL to
+    what is left (a helper, a child that ignored it)."""
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=wait)
+        except (ProcessLookupError, subprocess.TimeoutExpired):
+            pass
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    proc.wait()
 
 
 class Server:
@@ -72,9 +141,11 @@ class Server:
 
     def start(self) -> None:
         self.log = open(self.tmp.dir / "server.log", "a")
+        # its own process group: stop() ends what it started too (a gh stand-in still writing into tmp)
         self.proc = subprocess.Popen([sys.executable, str(self.scripts / "serve.py"), "run", "--port", str(self.port)],
                                      env=self.tmp.env, cwd=self.tmp.dir, stdout=self.log, stderr=subprocess.STDOUT,
-                                     stdin=subprocess.DEVNULL)
+                                     stdin=subprocess.DEVNULL, start_new_session=True)
+        on_exit(self.stop)
         deadline = time.monotonic() + 10
         while True:
             try:
@@ -87,14 +158,10 @@ class Server:
             time.sleep(0.05)
 
     def stop(self) -> None:
+        off_exit(self.stop)
         if self.proc is None:
             return
-        self.proc.terminate()
-        try:
-            self.proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait()
+        end_group(self.proc)
         self.proc = None
         self.log.close()
 

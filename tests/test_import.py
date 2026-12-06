@@ -19,9 +19,7 @@ import base64
 import io
 import json
 import os
-import shutil
 import stat
-import tempfile
 import threading
 import time
 import unittest
@@ -473,13 +471,11 @@ class CopyPage(Served, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        cls.browser = Browser(cls.profile)
+        cls.browser = Browser()
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.browser.close()
-        shutil.rmtree(cls.profile, ignore_errors=True)
 
     def tab(self, path: str = "") -> Tab:
         token = json.loads(self.server.req("POST", "/__bluedoc/unlock", b"{}", {"X-Bluedoc": "1", "Content-Type": "application/json"})[1])["token"]
@@ -609,13 +605,11 @@ class ImportPageInChrome(ImportBase, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        cls.browser = Browser(cls.profile)
+        cls.browser = Browser()
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.browser.close()
-        shutil.rmtree(cls.profile, ignore_errors=True)
 
     def test_save_and_open(self) -> None:
         self.browser.errors.clear()

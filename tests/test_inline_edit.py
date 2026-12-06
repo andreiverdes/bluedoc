@@ -11,12 +11,9 @@ its DOM is swapped (hot reload); an earlier revision takes no text edit and igno
 from __future__ import annotations
 
 import json
-import shutil
 import subprocess
-import tempfile
 import time
 import unittest
-from pathlib import Path
 from urllib.parse import quote
 
 from _support import Server, TempHome
@@ -599,13 +596,11 @@ class EditDeck(ChromePage, EditOnBoard):
 class EditLivePage(unittest.TestCase, EditOnBoard):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        cls.browser = Browser(cls.profile)
+        cls.browser = Browser()
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.browser.close()
-        shutil.rmtree(cls.profile, ignore_errors=True)
 
     def setUp(self) -> None:
         self.dev = StubDevServer()

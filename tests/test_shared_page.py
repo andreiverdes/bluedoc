@@ -24,14 +24,11 @@ from __future__ import annotations
 
 import base64
 import json
-import shutil
-import tempfile
 import threading
 import unittest
 import zipfile
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
 from _support import TempHome, load_json
 from test_design import EXPORT_SPY
@@ -84,13 +81,11 @@ class Recorder(SimpleHTTPRequestHandler):
 class SharedPage(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        cls.browser = Browser(cls.profile)
+        cls.browser = Browser()
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.browser.close()
-        shutil.rmtree(cls.profile, ignore_errors=True)
 
     def setUp(self) -> None:
         self.tmp = TempHome()

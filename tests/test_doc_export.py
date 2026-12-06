@@ -16,8 +16,6 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
-import tempfile
 import unittest
 from pathlib import Path
 from urllib.parse import quote
@@ -344,13 +342,11 @@ class ExportedFile(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        cls.browser = Browser(cls.profile)
+        cls.browser = Browser()
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.browser.close()
-        shutil.rmtree(cls.profile, ignore_errors=True)
 
     def test_each_file_opens_without_the_server(self) -> None:
         tmp = TempHome()

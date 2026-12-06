@@ -33,13 +33,12 @@ import os
 import shutil
 import socket
 import subprocess
-import tempfile
 import time
 import unittest
 from pathlib import Path
 from urllib.parse import quote
 
-from _support import Server, TempHome
+from _support import Server, TempHome, end_group, off_exit, on_exit, scratch, unscratch
 
 NOTE_ITEM, NOTE_KEY = "checks/unit", "checks:unit:note"   # a checklist item of the example plan, as the page and the server name it
 
@@ -69,13 +68,17 @@ def until(fn, timeout: float = 8):
 
 
 class Browser:
-    """Headless Chrome with its own profile, driven over one DevTools WebSocket (flat sessions, one per tab)."""
+    """Headless Chrome with its own profile, driven over one DevTools WebSocket (flat sessions, one per tab). The profile
+    (a new temp one by default) is the browser's: close() ends Chrome and every process it started, then removes it;
+    one never closed is closed when the run exits (_support.on_exit)."""
 
-    def __init__(self, profile: Path) -> None:
-        self.proc = subprocess.Popen([CHROME, "--headless=new", f"--user-data-dir={profile}", "--remote-debugging-port=0",
+    def __init__(self, profile: Path | None = None) -> None:
+        self.profile = profile or scratch("bluedoc-chrome-")
+        self.proc = subprocess.Popen([CHROME, "--headless=new", f"--user-data-dir={self.profile}", "--remote-debugging-port=0",
                                       "--no-first-run", "--no-default-browser-check", "about:blank"],
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        active, deadline = profile / "DevToolsActivePort", time.monotonic() + 20
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        on_exit(self.close)
+        active, deadline = self.profile / "DevToolsActivePort", time.monotonic() + 20
         while not (active.is_file() and len(active.read_text().split()) >= 2):
             if self.proc.poll() is not None or time.monotonic() > deadline:
                 self.close()
@@ -91,17 +94,17 @@ class Browser:
             self.buf += self._recv()
         head, self.buf = self.buf.split(b"\r\n\r\n", 1)
         if b" 101 " not in head.split(b"\r\n")[0]:
+            self.close()
             raise RuntimeError(f"DevTools refused the WebSocket: {head[:200]!r}")
 
     def close(self) -> None:
+        """End Chrome and its helpers (its own process group), then remove the profile; again: nothing."""
+        off_exit(self.close)
         if getattr(self, "sock", None):
             self.sock.close()
-        self.proc.terminate()
-        try:
-            self.proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-            self.proc.wait()
+            self.sock = None
+        end_group(self.proc)
+        unscratch(self.profile)
 
     def _recv(self) -> bytes:
         chunk = self.sock.recv(65536)
@@ -191,13 +194,11 @@ class ChromePage(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        cls.browser = Browser(cls.profile)
+        cls.browser = Browser()
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.browser.close()
-        shutil.rmtree(cls.profile, ignore_errors=True)
 
     def setUp(self) -> None:
         # each test has its own server port, so its own origin and localStorage in the shared profile
@@ -977,15 +978,13 @@ class BoardDrafts(ChromePage):
         a.ev("localStorage.clear()")
         a.go(self.base + self.url)
         self.assertEqual(self.edits(a)["positions"]["login"], now)
-        profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        other = Browser(profile)
+        other = Browser()
         try:
             b = Tab(other)
             b.go(self.base + self.url)
             self.assertEqual(self.edits(b)["positions"]["login"], now)
         finally:
             other.close()
-            shutil.rmtree(profile, ignore_errors=True)
         # Request changes: one `layout:main` item with the command that writes it
         self.send_changes(a, "Comments · 1")
         md = self.reply(self.doc)

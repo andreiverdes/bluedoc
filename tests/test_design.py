@@ -25,11 +25,8 @@ import copy
 import hashlib
 import json
 import re
-import shutil
-import tempfile
 import time
 import unittest
-from pathlib import Path
 from urllib.parse import quote
 
 from _support import EXAMPLES, Server, TempHome, load_json
@@ -980,13 +977,11 @@ class DeckPlayer(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        cls.browser = Browser(cls.profile)
+        cls.browser = Browser()
 
     @classmethod
     def tearDownClass(cls) -> None:
         cls.browser.close()
-        shutil.rmtree(cls.profile, ignore_errors=True)
 
     def setUp(self) -> None:
         self.tmp = TempHome()
@@ -1359,9 +1354,7 @@ class ThemeScheme(unittest.TestCase):
 
     @unittest.skipUnless(CHROME, "set BLUEDOC_BROWSER_TESTS=1 to run the browser tests (BLUEDOC_CHROME: Chrome's path)")
     def test_a_horizon_screen_draws_dark_and_switches(self) -> None:
-        profile = Path(tempfile.mkdtemp(prefix="bluedoc-chrome-"))
-        self.addCleanup(shutil.rmtree, profile, True)
-        browser = Browser(profile)
+        browser = Browser()
         self.addCleanup(browser.close)
         # full motion: HorizonUI's reduced-motion rule gives every property a 1 ms transition, so a switch read at once
         # would land mid-way (an oklab blend); with motion the canvas has no transition and switches at once

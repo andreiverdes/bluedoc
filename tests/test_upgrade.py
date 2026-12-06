@@ -117,7 +117,7 @@ class Upgrade(unittest.TestCase):
 
     def pills(self, server: Server, slug: str, old: bool) -> dict:
         """{slug/path: pill text} from the home in Chrome, Rows view, the archived docs too."""
-        browser = Browser(Path(tempfile.mkdtemp(prefix="bluedoc-chrome-")))
+        browser = Browser()
         self.addCleanup(browser.close)
         status, raw = server.req("POST", "/__bluedoc/unlock", b"{}", JSON)
         self.assertEqual(status, 200, raw)
