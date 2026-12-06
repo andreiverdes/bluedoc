@@ -1,3 +1,3 @@
-49ef91b 2026-10-06
-@horizonloop/ui 0.1.0 (ds-bundle browser build, React merged into react.js)
+@horizonloop/ui 0.4.1 (source, tools/build_vendor.sh with esbuild 0.28.2): horizon-ui.js is window.HorizonUI; react, react-dom and react-dom/client from react.js's window globals; react/jsx-runtime bundled from React
+horizon-ui.css: @horizonloop/ui 0.4.1's stylesheet, tailwindcss 4.3.3 --minify
 react.js: react 19.3.0, react-dom 19.3.0, scheduler 0.28.0, production builds (NODE_ENV=production), minified with esbuild; licence comments kept at the end
