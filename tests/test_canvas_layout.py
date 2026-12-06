@@ -7,14 +7,19 @@ canvas with long labels between neighbours and on frame ports), at every scope:
 - no edge label on another edge's line.
 build.py's canvas_layout (the validator's, and serve.py's home cards') places nodes where the page does. In Chrome
 (BLUEDOC_BROWSER_TESTS=1) the drawn canvas keeps the same rules: its edges, sampled along their paths, stay off the
-nodes and the other edges' labels. Skipped without node."""
+nodes and the other edges' labels; an edge a flow's ball runs on still draws its line (a straight one too); and a lit
+node (a proposed one, one the ball has reached) keeps its box, its glow no wider than the node's own region. Skipped
+without node."""
 from __future__ import annotations
 
+import base64
 import json
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
+import zlib
 from pathlib import Path
 
 from _support import EXAMPLES, EXAMPLE_STEMS, REPO, SKILL, load_json, template_text
@@ -180,6 +185,48 @@ PAGE_SCOPES = """(cid => {
   return out;
 })"""
 
+# in the page: every element of the canvas drawn through an SVG filter, with its class, its box and the filter's region
+# (both in the element's user units). The region of a filter in user space is the filter's own x/y/width/height, else
+# those fractions of the element's bounding box
+FILTERED = """(() => [...document.querySelectorAll('.bp-canvas svg *')].flatMap(el => {
+  const m = /url\\("?#([^")]+)"?\\)/.exec(getComputedStyle(el).filter);
+  if (!m) return [];
+  const f = document.getElementById(m[1]), b = el.getBBox(), user = f.getAttribute('filterUnits') === 'userSpaceOnUse';
+  const len = (a, d, of) => { const v = f.getAttribute(a) ?? d; return user ? parseFloat(v) : (v.endsWith('%') ? parseFloat(v) / 100 : parseFloat(v)) * of; };
+  return [{ el: (el.closest('.bp-node') || {}).dataset?.key || el.getAttribute('data-edge') || el.tagName, cls: el.getAttribute('class'), box: [b.width, b.height],
+            region: [len('width', '120%', b.width), len('height', '120%', b.height)] }];
+}))()"""
+
+
+def flow_page(test: unittest.TestCase, canvas: dict) -> tuple:
+    """Chrome (closed when the test ends) on a page of one Acme canvas, scrolled to it; (browser, tab)."""
+    tmp = Path(tempfile.mkdtemp(prefix="bluedoc-canvas-"))
+    test.addCleanup(shutil.rmtree, tmp, True)
+    browser = Browser(tmp / "profile")
+    test.addCleanup(browser.close)
+    tab = Tab(browser)
+    doc = {"id": f"acme-{canvas['id']}", "title": canvas["title"], "meta": {"kind": "Architecture", "date": "2026-11-24"},
+           "sections": [{"id": "arch", "title": "Architecture", "blocks": [canvas]}]}
+    page = tmp / f"{canvas['id']}.html"
+    page.write_text(build.build(doc, template_text(), None, problems=[]), encoding="utf-8")
+    browser.call("Emulation.setDeviceMetricsOverride", {"width": 1200, "height": 900, "deviceScaleFactor": 1, "mobile": False}, tab.session)
+    tab.go(page.as_uri())
+    tab.wait_for(f"!!BP.canvases[{json.dumps(canvas['id'])}] && !!BP.canvases[{json.dumps(canvas['id'])}].focusPlayer")
+    tab.ev("document.querySelector('.bp-canvas').scrollIntoView({ block: 'center' })")
+    return browser, tab
+
+
+def pixel(browser, tab, x: float, y: float) -> tuple:
+    """The page's colour at (x, y), from a 1 px screenshot (its PNG's one row: a filter byte, then RGB(A))."""
+    png = base64.b64decode(browser.call("Page.captureScreenshot", {"format": "png", "clip": {"x": x, "y": y, "width": 1, "height": 1, "scale": 1}}, tab.session)["data"])
+    i, idat = 8, b""
+    while i < len(png):
+        n = int.from_bytes(png[i:i + 4], "big")
+        if png[i + 4:i + 8] == b"IDAT":
+            idat += png[i + 8:i + 8 + n]
+        i += 12 + n
+    return tuple(zlib.decompress(idat)[1:4])
+
 
 @unittest.skipUnless(CHROME, "set BLUEDOC_BROWSER_TESTS=1 to run the browser tests (BLUEDOC_CHROME: Chrome's path)")
 class CanvasInChrome(unittest.TestCase):
@@ -210,6 +257,114 @@ class CanvasInChrome(unittest.TestCase):
                             on = [p for p in e["pts"] if lr["x"] + inset < p[0] < lr["x"] + lr["w"] - inset and lr["y"] + inset < p[1] < lr["y"] + lr["h"] - inset]
                             self.assertEqual(on, [], f"{doc.name} {cid}: edge {e['id']} is drawn under {f['id']}'s label")
             self.assertEqual(browser.errors, [], doc.name)
+
+    def test_an_edge_a_flow_runs_on_draws_its_line_straight_across_or_down(self) -> None:
+        """The active edge glows. A filter region in the bounding box is empty for a straight line (no height across,
+        no width down), and Chrome then drew nothing: the ball ran on no line."""
+        canvas = {"type": "canvas", "id": "flowline", "title": "Acme calls", "height": 520,
+                  "nodes": [{"id": "app", "label": "Acme mobile app", "col": 0, "row": 0, "kind": "client"},
+                            {"id": "hub", "label": "Acme hub", "col": 1.3, "row": 0, "kind": "service"},
+                            {"id": "voice", "label": "Voice relay", "col": 1.3, "row": 1.3, "kind": "process"}],
+                  "edges": [{"from": "app", "to": "hub", "kind": "data", "label": "WebRTC + contract", "dir": "both"},
+                            {"from": "hub", "to": "voice", "kind": "data", "label": "PCM + turns", "dir": "both"}],
+                  "flows": [{"id": "call", "label": "A call", "steps": [{"edge": "app->hub", "label": "The call reaches the hub.", "payload": "audio"},
+                                                                          {"edge": "hub->voice", "label": "The relay answers."}]}]}
+        browser, tab = flow_page(self, canvas)
+
+        for step, eid in ((0, "app->hub"), (1, "hub->voice")):
+            # the step shown (Next): its edge active, the ball at its end
+            tab.ev(f"(p => {{ p.mode = 'step'; p.si = {step}; p.render(1); }})(BP.canvases.flowline.focusPlayer)")
+            time.sleep(.4)   # .bp-edge's stroke transition (.2s) to the active white
+            path = f"document.querySelector('.bp-edge[data-edge=\"{eid}\"]')"
+            self.assertTrue(tab.ev(f"{path}.classList.contains('act')"), eid)
+            length = tab.ev(f"{path}.getTotalLength()")
+            self.assertGreater(length, 40, eid)
+            self.assertEqual(tab.ev(f"(s => [s.stroke, s.opacity, s.visibility])(getComputedStyle({path}))"), ["rgb(255, 255, 255)", "1", "visible"], eid)
+            # a point on the line a fifth of the way along (clear of the label in the middle and the ball at the end): lit
+            x, y = tab.ev(f"(p => {{ const q = p.getPointAtLength(p.getTotalLength() * .2), m = p.getScreenCTM(); return [m.a * q.x + m.c * q.y + m.e + scrollX, m.b * q.x + m.d * q.y + m.f + scrollY]; }})({path})")
+            self.assertGreater(min(pixel(browser, tab, round(x), round(y))), 160, f"{eid}: no line drawn under the ball")
+            # its glow is no filter region in the line's bounding box (empty across or down)
+            self.assertEqual([f for f in tab.ev(FILTERED) if f["el"] == eid], [], eid)
+            # the ball moves along it
+            at = []
+            for p in (.25, .75):
+                tab.ev(f"BP.canvases.flowline.focusPlayer.render({p})")
+                at.append(tab.ev("(t => t.getAttribute('transform'))(document.querySelector('.bp-tok'))"))
+                want = tab.ev(f"(q => `translate(${{q.x}},${{q.y}})`)({path}.getPointAtLength({p} * {path}.getTotalLength()))")
+                self.assertEqual(at[-1], want, eid)
+            self.assertNotEqual(at[0], at[1], eid)
+        self.assertEqual(browser.errors, [])
+
+    def test_a_lit_node_keeps_its_box_and_a_glow_its_own_size(self) -> None:
+        """A node the step lights (a proposed hub, a live node the ball has reached) glows through #bp-glow. Its region
+        was once in user space, 400000 units across: WebKit draws a filter's whole region at a resolution it caps, so
+        the lit node lost its box and showed its text on a pale blurred rectangle (Chrome drew it right). And the light
+        lies on the border only: a lit node's whole box once took a pale fill and its text the glow, unreadable. Every
+        filter region stays within twice its element's box, only a node's outline (.bp-ring) is filtered, each lit node
+        draws its box stroke, its fill and text are as unlit (no filter, no opacity on the text or above it), and
+        nothing is filtered while nothing is lit."""
+        canvas = {"type": "canvas", "id": "litnodes", "title": "Acme orders", "height": 420,
+                  "nodes": [{"id": "app", "label": "Acme mobile app", "col": 0, "row": 0, "kind": "client", "state": "live"},
+                            {"id": "hub", "label": "Acme order hub", "sub": "orders, carts, refunds", "col": 1, "row": 0, "kind": "service", "state": "proposed"},
+                            {"id": "store", "label": "Acme store", "sub": "live orders", "col": 2, "row": 0, "kind": "external", "state": "live"}],
+                  "edges": [{"from": "app", "to": "hub", "kind": "control", "label": "order"},
+                            {"from": "hub", "to": "store", "kind": "data", "label": "orders"}],
+                  "flows": [{"id": "order", "label": "An order", "steps": [{"edge": "app->hub", "label": "The app sends the order.", "payload": "order"},
+                                                                             {"edge": "hub->store", "label": "The hub books it.", "payload": "live order"}]}]}
+        browser, tab = flow_page(self, canvas)
+        shape = lambda k: f"document.querySelector('.bp-node[data-key=\"{k}\"] .bp-shape')"
+
+        def text(k: str) -> list:
+            """Each text of node k: its class, fill and opacity, and the filter and opacity of it and every element
+            above it up to the node."""
+            return tab.ev(f"""[...document.querySelectorAll('.bp-node[data-key="{k}"] text')].map(t => {{
+              const up = []; for (let e = t; e; e = e.classList.contains('bp-node') ? null : e.parentElement) {{ const s = getComputedStyle(e); up.push([s.filter, s.opacity]); }}
+              const s = getComputedStyle(t); return [t.getAttribute('class'), s.fill, s.opacity, up];
+            }})""")
+
+        def box(k: str) -> dict:
+            return tab.ev(f"(r => ({{ x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }}))({shape(k)}.getBoundingClientRect())")
+
+        def stroke(k: str) -> int:
+            """The brightest channel along the node's top edge, left of its badge: its box stroke, dashed or not."""
+            b = box(k)
+            return max(max(pixel(browser, tab, round(b["x"] + b["w"] * f / 100), y)) for f in range(8, 48, 3) for y in (int(b["y"]) - 1, int(b["y"]), int(b["y"]) + 1))
+
+        def outside(k: str) -> tuple:
+            """The page 20 px above the node's top edge: the canvas, unless a glow spills that far."""
+            b = box(k)
+            return pixel(browser, tab, round(b["x"] + b["w"] * .25), round(b["y"] - 20))
+
+        # nothing playing (reduced motion) or picked: nothing filtered, every box stroked
+        self.assertFalse(tab.ev("BP.canvases.litnodes.animOn"))
+        self.assertEqual(tab.ev(FILTERED), [])
+        idle = {k: outside(k) for k in ("hub", "store")}
+        idle_text = {k: text(k) for k in ("hub", "store")}
+        idle_fill = {k: tab.ev(f"getComputedStyle({shape(k)}).fill") for k in ("hub", "store")}
+        for k in ("hub", "store"):
+            self.assertGreater(stroke(k), 140, f"{k}: no box stroke")
+        # the second step shown: hub and store lit, the ball ("live order") at the store
+        tab.ev("(p => { p.mode = 'step'; p.si = 1; p.render(1); })(BP.canvases.litnodes.focusPlayer)")
+        time.sleep(.4)   # .bp-shape's stroke transition (.2s) to the lit cyan
+        self.assertEqual(tab.ev("[...document.querySelectorAll('.bp-node.hl')].map(n => n.dataset.key).sort()"), ["hub", "store"])
+        self.assertEqual(tab.ev("document.querySelector('.bp-tok') && document.querySelector('.bp-tok').textContent"), "live order")
+        filtered = tab.ev(FILTERED)
+        self.assertEqual(sorted({f["el"] for f in filtered}), ["hub", "store"], filtered)
+        for f in filtered:
+            self.assertEqual(f["cls"], "bp-ring", f"{f['el']}: a lit node's {f['cls']} is filtered, not only its outline")
+            self.assertTrue(f["box"][0] > 0 and f["box"][1] > 0, f)
+            self.assertTrue(f["region"][0] <= 2 * f["box"][0] + 1 and f["region"][1] <= 2 * f["box"][1] + 1, f"{f['el']}: a glow region past twice its box: {f}")
+        unlit_label = [t[1:3] for t in text("app") if t[0] == "bp-lbl"][0]
+        for k in ("hub", "store"):
+            self.assertGreater(stroke(k), 140, f"{k}: lit, with no box stroke")
+            self.assertLess(max(abs(a - b) for a, b in zip(outside(k), idle[k])), 24, f"{k}: its glow spills 20 px past its box")
+            self.assertEqual(tab.ev(f"getComputedStyle({shape(k)}).fill"), idle_fill[k], f"{k}: lit, its box's fill changed")
+            lit = text(k)
+            self.assertEqual(lit, idle_text[k], f"{k}: lit, its text drawn otherwise")
+            self.assertEqual([t[1:3] for t in lit if t[0] == "bp-lbl"][0], unlit_label, f"{k}: lit, its label unlike an unlit one's")
+            for cls, _, _, up in lit:
+                self.assertEqual(up, [["none", "1"]] * len(up), f"{k}: a filter or an opacity on its {cls} text")
+        self.assertEqual(browser.errors, [])
 
 
 if __name__ == "__main__":
