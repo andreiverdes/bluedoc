@@ -39,6 +39,13 @@ class HomeIndex(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = TempHome()
         self.docs = self.tmp.copy_examples()
+        # copytree keeps the checkout's mtimes; the tests read "saved today" (at tz 0), so the copies move to a few
+        # seconds ago (past serve.RACY_NS, so the first sweep keeps their keys), in the checkout's order
+        docs = list(self.docs.rglob("*.bluedoc.json"))
+        shift = time.time() - 5 - max(p.stat().st_mtime for p in docs)
+        for p in docs:
+            t = p.stat().st_mtime + shift
+            os.utime(p, (t, t))
         self.doc = self.docs / "acme-orders.bluedoc.json"
         self.plan = self.docs / "acme-saved-carts-plan.bluedoc.json"
         self.assertEqual(self.tmp.run("serve.py", "add", self.docs).returncode, 0)
