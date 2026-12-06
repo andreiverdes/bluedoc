@@ -131,7 +131,7 @@ class Copies(StandInGh):
 
 class Sources(unittest.TestCase):
     def test_links_gist_urls_and_codes(self) -> None:
-        gid = "b21699001d737be2f6e6a242851a63da"
+        gid = "0a1b2c3d4e5f60718293a4b5c6d7e8f9"
         for s in (f"https://bluedoc.ai/g/{code(gid)}", f"bluedoc.ai/g/{code(gid)}", f"https://bluedoc.ai/g/#acme-dev/{gid}",
                   f"https://gist.github.com/acme-dev/{gid}", f"https://gist.github.com/{gid}", code(gid), f"acme-dev/{gid}", gid):
             with self.subTest(s=s):

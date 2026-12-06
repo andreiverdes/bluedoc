@@ -3,7 +3,8 @@
 GET/POST /__bluedoc/share and POST /__bluedoc/unshare).
 
 A share holds the doc's current revision only, in two or three text files:
-  <stem>.bluedoc.json           the doc, verbatim
+  <stem>.bluedoc.json           the doc, verbatim but for what shared_copy leaves out: each diff block's repo (a local
+                                path), its diff inlined instead
   bluedoc-page.json             what the bluedoc.ai viewer fills the template with:
       {"bluedoc": "share/1", "version": <bluedoc version>, "name": <stem>, "title": <shown title>, "rev": <meta.rev or
        null>, "boardGeo": <whether the page needs assets/board-geo.js at /*__BOARD_GEO__*/>,
@@ -80,6 +81,7 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import build  # noqa: E402
 import codepin  # noqa: E402
+import diffref  # noqa: E402
 import gistbudget  # noqa: E402
 import settings  # noqa: E402
 
@@ -242,6 +244,29 @@ def _page_text(page: dict) -> str:
     return text
 
 
+def _diff_blocks(x):
+    if isinstance(x, list):
+        for v in x:
+            yield from _diff_blocks(v)
+    elif isinstance(x, dict):
+        if x.get("type") == "diff":
+            yield x
+        for v in x.values():
+            yield from _diff_blocks(v)
+
+
+def shared_copy(doc: dict, doc_path: Path) -> tuple[dict, bool]:
+    """The doc as a share carries it, and whether it differs from the doc: without each diff block's repo (a path from
+    the doc to a local checkout). Diffs are expanded first (diffref: the doc's diff cache, git, else GitHub through gh),
+    so the shared page and an import still draw them."""
+    if not any("repo" in b for b in _diff_blocks(doc)):
+        return doc, False
+    out, _ = diffref.expanded_copy(doc, doc_path, write_cache=False)
+    for b in _diff_blocks(out):
+        b.pop("repo", None)
+    return out, True
+
+
 def gist_files(doc_path: Path, answers: dict | None = None, pinned: dict | None = None) -> tuple[dict[str, str], dict, dict]:
     """({file name: text} for the gist, the doc, contents()). answers: the answers slot (answers_slot), or None.
     pinned: a queued update's files (pinned_of), sent as they are with this answers slot; else the doc as it is now.
@@ -254,6 +279,9 @@ def gist_files(doc_path: Path, answers: dict | None = None, pinned: dict | None 
         files[PAGE_FILE] = _page_text(page)
         return files, doc, contents(doc)
     text, doc = read_doc(doc_path)
+    doc, trimmed = shared_copy(doc, doc_path)
+    if trimmed:
+        text = build.dump_doc(doc)
     files = {gist_name(doc_path): text, PAGE_FILE: _page_text(bundle(doc, doc_path, answers))}
     screens = screens_file(doc, doc_path)
     if screens is not None:
@@ -652,7 +680,7 @@ def member(login: str, owner: str) -> bool:
 
 def remote_of(project: Path | None) -> str | None:
     """The project folder's GitHub repo as owner/name, from its git remote (origin first; a host alias such as
-    github.com-work counts); None outside a repo or without a GitHub remote."""
+    github.com-acme counts); None outside a repo or without a GitHub remote."""
     if project is None or not Path(project).is_dir():
         return None
     try:

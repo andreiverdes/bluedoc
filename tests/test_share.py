@@ -78,7 +78,7 @@ def git_remote(folder: Path, url: str | None) -> None:
 
 class ShortLink(unittest.TestCase):
     def test_a_hex_id_is_its_bytes_in_base64url(self) -> None:
-        cases = [("b21699001d737be2f6e6a242851a63da", "https://bluedoc.ai/g/shaZAB1ze-L25qJChRpj2g"),   # 32 hex: 22 characters
+        cases = [("0a1b2c3d4e5f60718293a4b5c6d7e8f9", "https://bluedoc.ai/g/ChssPU5fYHGCk6S1xtfo-Q"),   # 32 hex: 22 characters
                  ("6cad326836d38bd3a7ae", "https://bluedoc.ai/g/bK0yaDbTi9Onrg"),   # 20 hex (an older gist): 14
                  ("ffff", "https://bluedoc.ai/g/__8")]
         for gist_id, link in cases:
@@ -94,11 +94,11 @@ class ShortLink(unittest.TestCase):
     def test_a_share_recorded_with_the_long_link_reads_the_short_one(self) -> None:
         tmp = TempHome()
         self.addCleanup(tmp.cleanup)
-        gid, p = "b21699001d737be2f6e6a242851a63da", tmp.dir / "acme.bluedoc.json"
+        gid, p = "0a1b2c3d4e5f60718293a4b5c6d7e8f9", tmp.dir / "acme.bluedoc.json"
         with mock.patch.dict(os.environ, {"BLUEDOC_HOME": str(tmp.home)}):
             share._save({str(p.resolve()): {"id": gid, "user": "acme-dev", "link": f"https://bluedoc.ai/g/#acme-dev/{gid}",
                                             "url": f"https://gist.github.com/acme-dev/{gid}", "rev": "1", "at": "", "files": []}})
-            self.assertEqual(share.record_of(p)["link"], "https://bluedoc.ai/g/shaZAB1ze-L25qJChRpj2g")
+            self.assertEqual(share.record_of(p)["link"], "https://bluedoc.ai/g/ChssPU5fYHGCk6S1xtfo-Q")
 
 
 class StandInGh:
@@ -225,6 +225,30 @@ class Bundle(StandInGh, unittest.TestCase):
         self.assertEqual(sorted(files), [f"{PLAN}.bluedoc.json", "bluedoc-page.json"])
         self.assertIsNone(json.loads(files["bluedoc-page.json"])["rev"])
 
+    def test_a_diff_block_s_local_repo_path_stays_home(self) -> None:
+        """A diff block's repo is a path from the doc to a local checkout: the share leaves it out, its diff inlined
+        (here from the doc's diff cache), so the shared page still draws the hunks. The doc and its cache stay as they
+        are."""
+        stem = "acme-review-findings"
+        p = self.doc(stem)
+        cache = p.with_name(f"{stem}.diffcache.json")
+        before = (p.read_bytes(), cache.read_bytes())
+        self.assertEqual([b["repo"] for b in build.all_blocks(load_json(p)) if b.get("type") == "diff"], ["acme-shop", "acme-shop"])
+        files, doc, _ = share.gist_files(p)
+        shared = json.loads(files[f"{stem}.bluedoc.json"])
+        diffs = [b for b in build.all_blocks(shared) if b.get("type") == "diff"]
+        self.assertEqual([b["id"] for b in diffs], ["diff-412", "diff-415"])
+        for b in diffs:
+            with self.subTest(diff=b["id"]):
+                self.assertNotIn("repo", b)
+                self.assertTrue(b["files"] and all(f.get("hunks") for f in b["files"]), b["id"])
+        self.assertEqual(doc, shared, "the doc gist_files returns is the shared one")
+        page = json.loads(files["bluedoc-page.json"])
+        self.assertNotIn('"repo"', page["fill"]["__BLUEDOC_DOC__"])
+        self.assertEqual([len(b["files"]) for b in build.all_blocks(json.loads(page["fill"]["__BLUEDOC_DOC__"])) if b.get("type") == "diff"],
+                         [len(b["files"]) for b in diffs], "the page draws the same files")
+        self.assertEqual((p.read_bytes(), cache.read_bytes()), before)
+
     def test_a_deck_or_a_listing_is_refused(self) -> None:
         for stem in ("acme-fit-deck", "acme-fit-listing"):
             with self.subTest(stem=stem):
@@ -325,7 +349,7 @@ class Preselect(StandInGh, unittest.TestCase):
 
     def test_the_remote_comes_from_git(self) -> None:
         cases = [("git@github.com:acme-corp/shop.git", "acme-corp/shop"), ("https://github.com/acme-corp/shop", "acme-corp/shop"),
-                 ("git@github.com-work:acme-corp/shop.git", "acme-corp/shop"), ("https://gitlab.com/acme-corp/shop.git", None),
+                 ("git@github.com-acme:acme-corp/shop.git", "acme-corp/shop"), ("https://gitlab.com/acme-corp/shop.git", None),
                  (None, None)]
         for i, (url, want) in enumerate(cases):
             with self.subTest(url=url):

@@ -43,7 +43,7 @@ import importer
 import share
 
 HASH = "#acme-dev/0123456789abcdef0123"
-CODE_PATH = "/g/shaZAB1ze-L25qJChRpj2g"   # the gist b21699001d737be2f6e6a242851a63da
+CODE_PATH = "/g/ChssPU5fYHGCk6S1xtfo-Q"   # the gist 0a1b2c3d4e5f60718293a4b5c6d7e8f9
 FRAME = "document.getElementById('doc')"
 IN = "(w => {})(" + FRAME + " && " + FRAME + ".contentWindow)"
 # what a shared page may store: the view prefs (the template's VIEW_PREFS), never reader state
@@ -230,7 +230,7 @@ class SharedPage(unittest.TestCase):
         bluedoc file (.zip) holds the doc verbatim and its media byte for byte, and `serve.py import` takes it."""
         stem = "acme-saved-carts-plan"
         self.viewer(stem)
-        link = "https://bluedoc.ai/g/shaZAB1ze-L25qJChRpj2g"
+        link = "https://bluedoc.ai/g/ChssPU5fYHGCk6S1xtfo-Q"
         files = {f"{stem}.bluedoc.json": (self.docs / f"{stem}.bluedoc.json").read_text(encoding="utf-8")}
         (self.site / "viewer.html").write_text(VIEWER.replace("hash: location.pathname", "link: %s, by: 'acme-dev', files: %s, hash: location.pathname")
                                                % (json.dumps(stem), json.dumps(link), json.dumps(files)), encoding="utf-8")
@@ -241,7 +241,7 @@ class SharedPage(unittest.TestCase):
         self.assertTrue(self.click(t, ".bd-bar-r .bd-mkc"))
         sheet = t.wait_for(IN.format("(d => d && d.open && {href: d.querySelector('a.go').href, target: d.querySelector('a.go').target, "
                                      "lines: [...d.querySelectorAll('.lnk input')].map(i => i.value), text: d.innerText})(w.document.querySelector('dialog.bd-mkcs'))"))
-        self.assertEqual((sheet["href"], sheet["target"]), ("http://127.0.0.1:8740/__bluedoc/import?src=shaZAB1ze-L25qJChRpj2g", "_blank"))
+        self.assertEqual((sheet["href"], sheet["target"]), ("http://127.0.0.1:8740/__bluedoc/import?src=ChssPU5fYHGCk6S1xtfo-Q", "_blank"))
         self.assertEqual(sheet["lines"], [f"import this bluedoc: {link}", f"python3 <skill>/scripts/serve.py import {link}"])
         self.assertIn("acme-dev's plan", sheet["text"])
         self.assertIn("changes don't go back to acme-dev", sheet["text"])
@@ -274,7 +274,7 @@ class SharedPage(unittest.TestCase):
         url = self.viewer("acme-saved-carts-plan")
         base = url.rsplit("/", 1)[0]
         key = "w.document.querySelector('.bd-bar-r .bd-docx')"
-        for at, want in ((base + CODE_PATH, "https://gist.github.com/b21699001d737be2f6e6a242851a63da"),
+        for at, want in ((base + CODE_PATH, "https://gist.github.com/0a1b2c3d4e5f60718293a4b5c6d7e8f9"),
                          (url + HASH, "https://gist.github.com/acme-dev/0123456789abcdef0123")):
             t = Tab(self.browser)
             self.open(t, at)
