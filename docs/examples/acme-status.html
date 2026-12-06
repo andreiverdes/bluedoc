@@ -73,6 +73,14 @@ a:hover { text-decoration-color: currentColor; }
 code { font-family: var(--mono); font-size: .86em; background: var(--code-bg); color: var(--fg); padding: .1em .38em; border-radius: 5px; overflow-wrap: anywhere; }
 button { font: inherit; color: inherit; cursor: pointer; }
 :focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: 6px; }
+/* HorizonUI's own elements (everything under its .hz-root: a HorizonProvider and its portals) keep the
+   styles of its cascade layers: there the resets above, unlayered and so stronger than any layer, give way */
+:where(.hz-root) a { color: revert-layer; text-decoration-color: revert-layer; text-underline-offset: revert-layer; }
+:where(.hz-root) a:hover { text-decoration-color: revert-layer; }
+:where(.hz-root) code { font-family: revert-layer; font-size: revert-layer; background: revert-layer; color: revert-layer; padding: revert-layer;
+  border-radius: revert-layer; overflow-wrap: revert-layer; }
+:where(.hz-root) button { font: revert-layer; color: revert-layer; cursor: revert-layer; }
+:where(.hz-root) :focus-visible { outline: revert-layer; box-shadow: revert-layer; border-radius: revert-layer; }
 .bd-ic { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 /* scrollbars: HorizonUI ScrollArea's thumb on every scroller, the window's too: a 6 px pill in a 10 px gutter, the
    text colour at 20 % (35 % hovered), no track, shown at rest. Chrome ignores the ::-webkit-scrollbar rules on an
@@ -853,8 +861,6 @@ td.bd-cell-mod { background: color-mix(in oklch, var(--warn-tint) 70%, transpare
 .bd-revnotes ul { margin: 6px 0 0; padding-left: 18px; }
 .bd-revnotes .r { font: 600 11.5px var(--mono); color: var(--fg-muted); margin-right: 8px; }
 .bd-chg-wrap { margin-top: 14px; }
-.bp-node.chg-add { filter: drop-shadow(0 0 5px var(--ok)) drop-shadow(0 0 2px var(--ok)); }
-.bp-node.chg-mod { filter: drop-shadow(0 0 5px var(--warn)) drop-shadow(0 0 2px var(--warn)); }
 @media (max-width: 600px) { .bd-revbar .in { padding: 6px 12px; gap: 2px 6px; font-size: 13px; } .bd-revbar .in > .bd-ic { display: none; } .bd-revbar .t { flex: 1 1 100%; } }
 @media print { .bd-revbar .bd-ibtn, .bd-revbar .bp-btn, .bd-revbar .bd-revtb { display: none !important; } .bd-revbar { position: static; } }
 /* the reader's reply box on an item: one field that grows, Attach bottom-left and its Cancel and Save inside it,
@@ -2598,12 +2604,19 @@ figcaption.bp-capbar .lbl { color: var(--bp-dim); }
 .bp-node.st-local > .bp-shp .bp-shape { stroke: var(--bp-cyan); }
 .bp-node:hover > .bp-shp .bp-shape { fill: rgba(140,190,255,.14); }
 .bp-node:focus-visible > .bp-shp .bp-shape { fill: rgba(140,190,255,.14); stroke: #fff; stroke-width: 2; }
-.bp-node.hl > .bp-shp .bp-shape { stroke: var(--bp-cyan); fill: rgba(95,212,255,.15); filter: url(#bp-glow); }
+/* a highlighted node (lit by a flow step, pulsing as the ball arrives, changed in a board's draft): its border only.
+   The border takes the highlight's colour (--glow) and glows, its outline (.bp-ring) blurred under it through
+   #bp-glow; the fill and the text stay as they are. A lit node shows the step's cyan */
+.bp-ring { fill: none; stroke: none; stroke-width: 4; pointer-events: none; }
+.bp-node.chg-add { --glow: var(--ok); } .bp-node.chg-mod { --glow: var(--warn); }
+.bp-node.hl, .bp-node.pulse { --glow: var(--bp-cyan); }
+.bp-node:is(.hl, .pulse, .chg-add, .chg-mod) > .bp-shp .bp-ring { stroke: var(--glow); filter: url(#bp-glow); }
+.bp-node:is(.hl, .chg-add, .chg-mod) > .bp-shp .bp-shape { stroke: var(--glow); }
+.bp-node.pulse > .bp-shp .bp-ring { animation: bp-pulse .5s ease-out; }
+@keyframes bp-pulse { 0% { stroke-width: 9; } 100% { stroke-width: 4; } }
 .bp-node.sel > .bp-shp .bp-shape { stroke: #fff; stroke-width: 2.2; }
-.bp-node.pulse > .bp-shp .bp-shape { animation: bp-pulse .5s ease-out; }
 .bp-node.open > .bp-shp .bp-shape { fill: rgba(4,20,40,.6); }
 .bp-node.open > .bp-shp circle { opacity: 0; }
-@keyframes bp-pulse { 0% { fill: rgba(95,212,255,.45); } 100% { fill: rgba(95,212,255,.15); } }
 .bp-lbl { fill: #f2f8ff; font: 600 13px var(--sans); letter-spacing: -.005em; }
 .bp-sublbl { fill: var(--bp-dim); font: 10.5px var(--mono); }
 .bp-badge rect { fill: var(--bp-bg); stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -2622,7 +2635,9 @@ figcaption.bp-capbar .lbl { color: var(--bp-dim); }
 svg.anim .bp-edge.k-data { stroke-dasharray: 10 6; animation: bp-march 1.1s linear infinite; }
 svg.anim .bp-edge.k-async { animation: bp-march 1.6s linear infinite; }
 @keyframes bp-march { to { stroke-dashoffset: -32; } }
-.bp-edge.act { stroke: #fff; stroke-width: 2.6; filter: url(#bp-glow); }
+/* the glow #bp-glow draws for a lit node (a blur 2.5 under the line), as a drop-shadow: its region is the line's drawn
+   area, never the bounding box, which a straight across or down edge has with no height or no width */
+.bp-edge.act { stroke: #fff; stroke-width: 2.6; filter: drop-shadow(0 0 5px #fff); }
 .bp-elbl rect { fill: #0a2647; stroke: rgba(214,233,255,.24); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .bp-elbl text { fill: #cfe3ff; font: 500 10.5px var(--sans); }
 .bp-tok circle.core { stroke: #fff; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
@@ -3672,11 +3687,12 @@ const REVS = (() => {
   if (!HIST) return [cur];
   const blk = ref => ref[0] === '@' ? (([i, j]) => PRISTINE.sections[i].blocks[j])(ref.slice(1).split('/').map(Number)) : HIST.blocks[ref];
   // a design's revisions also carry `screens` ({artboard id: hash of its screen file; "<id>/<file>": an icon
-  // layer's}) and `links` (the board's links as build.py read them: [{from, el, to, kind, label?, edge?}])
-  const out = HIST.revs.map(r => r.head ? { rev: r.rev, date: r.date, built: r.built, screens: r.screens || null, links: r.links || [],
+  // layer's}), `kit` ({artboard id: hash of the local files its screen loads}; none before build.py recorded it)
+  // and `links` (the board's links as build.py read them: [{from, el, to, kind, label?, edge?}])
+  const out = HIST.revs.map(r => r.head ? { rev: r.rev, date: r.date, built: r.built, screens: r.screens || null, kit: r.kit || null, links: r.links || [],
     get doc() { return this._d ||= { ...r.head, sections: r.sections.map(s => ({ ...s, blocks: s.blocks.map(blk) })) }; } } : null).filter(Boolean);
   const curH = HIST.revs.find(r => !r.head) || {};
-  cur.built = curH.built || ''; cur.screens = curH.screens || null; cur.links = curH.links || [];
+  cur.built = curH.built || ''; cur.screens = curH.screens || null; cur.kit = curH.kit || null; cur.links = curH.links || [];
   out.push(cur);
   return out;
 })();
@@ -8522,11 +8538,13 @@ function wrap(text, width, charW = CHAR, maxLines = 3) {
   return lines.map(l => l.length > max ? l.slice(0, max - 1) + '…' : l);
 }
 
+// a node's shape, under its outline (.bp-ring: the shape's first part, its outer edge) that glows when the node is
+// highlighted: the highlight lies on the border only, never on the fill or the text
 function shapeFor(n) {
   const { w, h: H } = n; const k = n.kind || 'service';
-  const cls = 'bp-shape';
+  const ring = shapeEl(k, w, H, 'bp-ring');
   const out = sv('g', { class: 'bp-shp' });
-  out.append(shapeEl(k, w, H, cls));
+  out.append(ring.tagName === 'g' ? ring.firstChild : ring, shapeEl(k, w, H, 'bp-shape'));
   return out;
 }
 function shapeEl(k, w, H, cls) {
@@ -8748,7 +8766,12 @@ function renderCanvas(spec) {
   const defs = sv('defs', {},
     sv('pattern', { id: gid + '-g1', width: 20, height: 20, patternUnits: 'userSpaceOnUse' }, sv('path', { d: 'M20 0H0V20', fill: 'none', stroke: 'rgba(160,200,255,.07)', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' })),
     sv('pattern', { id: gid + '-g2', width: 100, height: 100, patternUnits: 'userSpaceOnUse' }, sv('rect', { width: 100, height: 100, fill: 'url(#' + gid + '-g1)' }), sv('path', { d: 'M100 0H0V100', fill: 'none', stroke: 'rgba(160,200,255,.16)', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' })),
-    sv('filter', { id: 'bp-glow', x: '-50%', y: '-50%', width: '200%', height: '200%' }, sv('feGaussianBlur', { stdDeviation: 2.5, result: 'b' }), sv('feMerge', {}, sv('feMergeNode', { in: 'b' }), sv('feMergeNode', { in: 'SourceGraphic' }))),
+    // the glow of a highlighted node: its outline (.bp-ring) blurred, under the box's own sharp border. Its region is
+    // in the outline's bounding box. Never in user space with a region far past the drawing: WebKit draws a filter's
+    // whole region at a resolution it caps, so a lit node came out as a pale blurred rectangle with no box. An active
+    // edge glows with a CSS drop-shadow instead (.bp-edge.act): a straight across or down edge has a bounding box with
+    // no height or no width, a filter region in it is empty, and the line vanished
+    sv('filter', { id: 'bp-glow', x: '-50%', y: '-50%', width: '200%', height: '200%' }, sv('feGaussianBlur', { stdDeviation: 2.5 })),
     ...[['data', '#5fd4ff'], ['control', '#d6e9ff'], ['async', '#c3a6ff'], ['power', '#ffc35a'], ['dep', '#8db2da'], ['replaced', '#ff8a7a'], ['act', '#ffffff']].map(([k, c]) =>
       sv('marker', { id: `${gid}-m-${k}`, viewBox: '0 0 10 10', refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, markerUnits: 'userSpaceOnUse', orient: 'auto-start-reverse' }, sv('path', { d: 'M0,0 L10,5 L0,10 z', fill: c }))));
   svg.append(defs);
@@ -11929,8 +11952,9 @@ function renderBoard(b) {
     return true;
   };
 
-  /* compare view: artboards badged New, Changed (its JSON or its screen's hash), Moved (only its x, y: its old place
-     outlined) or Removed (a ghost at its old place); links New, Changed (target, kind or label) or Removed (a ghost arrow) */
+  /* compare view: artboards badged New, Changed (its JSON, its screen's hash or its kit's: kitDiffers), Moved (only its
+     x, y: its old place outlined) or Removed (a ghost at its old place); links New, Changed (target, kind or label) or
+     Removed (a ghost arrow) */
   B.compare = o => {
     const was = new Map(boardAbs(boardOf(o)).map(a => [a.id, a])), hs = BASE.screens || {}, hv = VIEW.screens || {};
     // a screen's hashes: its screen file, or an icon artboard's layers ("<id>/<file>")
@@ -11946,7 +11970,7 @@ function renderBoard(b) {
     for (const x of B.frames.values()) {
       const id = x.a.id, a = was.get(id);
       if (!a) mark(x, 'add');
-      else if (canon(noPos(a)) !== canon(noPos(x.a)) || hashOf(hs, id) !== hashOf(hv, id)) mark(x, 'mod');
+      else if (canon(noPos(a)) !== canon(noPos(x.a)) || hashOf(hs, id) !== hashOf(hv, id) || kitDiffers(BASE, VIEW, id)) mark(x, 'mod');
       else if (canon(a) !== canon(x.a)) {
         mark(x, 'mod', 'Moved');
         const p = oldAt.get(id);
@@ -14154,8 +14178,10 @@ function compareChecklist(o, n) {
     if (!rows.length) continue;
     cnt.mod++;
     x.head.insertBefore(chgTag('mod'), x.head.querySelector('.bp-cl-noteic'));
-    x.body.prepend(chgBox(rows));
-    if (x.li.classList.contains('empty')) x.refresh();
+    // a question's body is its More details, hidden until pressed (and the key too when it has none): its box goes
+    // on the card, under the row, where it opens and closes with the card
+    if (x.card) x.li.firstElementChild.after(chgBox(rows));
+    else { x.body.prepend(chgBox(rows)); if (x.li.classList.contains('empty')) x.refresh(); }
     openItem(x);
     markChg(x.li, 'mod', it.text);
   }
@@ -14547,10 +14573,13 @@ function showChg(i) {
   if (chgBtns[chgAt]) revTabScrollTo(chgBtns[chgAt]);
 }
 const gotoChg = step => showChg(chgAt + step);
-// a design's revision: the titles of the screens it added, changed (JSON or screen hash) or removed since prev
+// whether the local files artboard id's screen loads (build.py screen_deps) differ between revisions p and q; only when
+// both carry `kit`, so a revision built before kit hashes were recorded marks nothing
+function kitDiffers(p, q, id) { return !!(p.kit && q.kit) && (p.kit[id] ?? null) !== (q.kit[id] ?? null); }
+// a design's revision: the titles of the screens it added, changed (JSON, screen hash or kit hash) or removed since prev
 function screensChanged(prev, r) {
   const a = new Map(boardAbs(boardOf(prev.doc)).map(x => [x.id, x])), b = boardAbs(boardOf(r.doc)), ha = prev.screens || {}, hb = r.screens || {};
-  const out = b.filter(x => !a.has(x.id) || canon(a.get(x.id)) !== canon(x) || (ha[x.id] ?? null) !== (hb[x.id] ?? null)).map(x => x.title || x.id);
+  const out = b.filter(x => !a.has(x.id) || canon(a.get(x.id)) !== canon(x) || (ha[x.id] ?? null) !== (hb[x.id] ?? null) || kitDiffers(prev, r, x.id)).map(x => x.title || x.id);
   for (const [id, x] of a) if (!b.some(y => y.id === id)) out.push(`${x.title || id} (removed)`);
   return out;
 }
@@ -14706,6 +14735,8 @@ function paintPlan() {
   if (!APPROVABLE || OLD || VIEW_ONLY) return;
   paintAsk();
   const p = planState(), done = p.state === 'approved', revTxt = p.approvedRev ? ` · rev ${p.approvedRev}` : '';
+  // approved at an earlier rev and carried (progress only since): still approved, but the key offers this rev too
+  const again = approveAgain(p), lock = done && !again;
   // approved, but the reader has picked differently since: the agent hears it only with Request changes
   const moved = done ? Object.values(ITEMS).filter(x => x.pickChanged) : [];
   if (planChip) {
@@ -14720,22 +14751,27 @@ function paintPlan() {
   }
   // a plan can't be approved while a question asks for more (Tell me more, or Other on a brief's framework or theme, a
   // request for a new option): send it and wait for the agent's rev, or withdraw it
-  const asking = done ? [] : Object.values(ITEMS).filter(x => x.more || x.request);
-  approveKey.disabled = done || asking.length > 0; approveKey.classList.toggle('done', done);
-  approveKey.replaceChildren(ic(done ? 'tick' : 'check'), h('span', { class: 't' }, done ? 'Approved' + revTxt : 'Approve'));
-  approveKey.setAttribute('aria-label', done ? 'Approved' + revTxt : `Approve this ${AP_NOUN}`);
+  const asking = lock ? [] : Object.values(ITEMS).filter(x => x.more || x.request);
+  approveKey.disabled = lock || asking.length > 0; approveKey.classList.toggle('done', lock);
+  const keyTxt = again ? `Approve rev ${CUR.rev}` : lock ? 'Approved' + revTxt : 'Approve';
+  approveKey.replaceChildren(ic(lock ? 'tick' : 'check'), h('span', { class: 't' }, keyTxt));
+  approveKey.setAttribute('aria-label', again ? keyTxt : lock ? 'Approved' + revTxt : `Approve this ${AP_NOUN}`);
   // a plan is approved with every question answered: the key stays on; its dialog says which aren't and holds Approve.
   // Asking for more answers a question for now, so the tip says that first
-  const unanswered = IS_PLAN && !done ? Object.values(ITEMS).filter(x => x.choices && !idsOf(x.choice).length && !x.custom && !x.more).length : 0;
+  const unanswered = IS_PLAN && !lock ? Object.values(ITEMS).filter(x => x.choices && !idsOf(x.choice).length && !x.custom && !x.more).length : 0;
   approveKey._tip = asking.length ? `${asking.length} question${asking.length === 1 ? ' asks' : 's ask'} for more: ${asking.some(x => x.more === 'on' || x.requestPending) ? 'send it with Request changes and wait for the agent\'s next revision, or take it back' : 'wait for the agent\'s next revision, or withdraw the request'}`
     : unanswered ? `${unanswered} question${unanswered === 1 ? ' needs' : 's need'} an answer before you can approve this plan`
+    : again ? `You approved rev ${p.approvedRev}; rev ${CUR.rev} has changes since (progress only). Approve rev ${CUR.rev} too`
     : IS_SITE ? `Approve this website${revWord}, every page and pick in it: the agent applies it to the site's source`
     : IS_DESIGN ? `Approve this design${revWord}, every screen in it: the agent builds it with your picks` : `Approve this plan${revWord}: the agent goes ahead with it and your picks`;
-  if (done && approveDlg && approveDlg.open) approveDlg.close();
+  if (lock && approveDlg && approveDlg.open) approveDlg.close();
   ARC.paint();
 }
+// carried: the approval of an earlier rev holds (progress only since); Approve takes the current rev too
+function approveAgain(p) { return p.state === 'approved' && p.carried && !!CUR.rev && p.approvedRev !== CUR.rev; }
 function openApprove() {
-  if (planState().state === 'approved' || Object.values(ITEMS).some(x => x.more || x.request)) return;
+  const ps = planState();
+  if (ps.state === 'approved' && !approveAgain(ps) || Object.values(ITEMS).some(x => x.more || x.request)) return;
   MARKUP.flush(); saveTyped();
   if (!approveDlg) {
     const S = sendDialog({ cls: 'bd-approve', title: `Approve this ${AP_NOUN}`, tone: 'ok', icon: 'check', label: 'Approve', copyLabel: 'Copy approval',
