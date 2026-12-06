@@ -249,6 +249,26 @@ class Bundle(StandInGh, unittest.TestCase):
                          [len(b["files"]) for b in diffs], "the page draws the same files")
         self.assertEqual((p.read_bytes(), cache.read_bytes()), before)
 
+    def test_an_evidence_pin_s_local_repo_path_stays_home(self) -> None:
+        """An evidence pin's repo, when it is a path from the doc to the repo root, goes as that folder's name; a pin
+        that already names its repo goes as it is. The doc stays as it is."""
+        p = self.doc(STATUS)
+        doc = load_json(p)
+        ev = doc["sections"][2]["blocks"][1]["items"][1]["evidence"]
+        self.assertEqual(ev[0]["pin"]["repo"], "acme-shop")
+        ev.append({**ev[0], "label": "Same check, stamped inside the repo", "pin": {**ev[0]["pin"], "repo": "../work/acme-shop"}})
+        ev.append({**ev[0], "label": "Stamped in the doc's own repo", "pin": {**ev[0]["pin"], "repo": "."}})
+        p.write_text(build.dump_doc(doc), encoding="utf-8")
+        before = p.read_bytes()
+        files, shared, _ = share.gist_files(p)
+        got = [e["pin"]["repo"] for e in json.loads(files[f"{STATUS}.bluedoc.json"])["sections"][2]["blocks"][1]["items"][1]["evidence"]]
+        self.assertEqual(got, ["acme-shop", "acme-shop", p.parent.name])
+        self.assertEqual(shared, json.loads(files[f"{STATUS}.bluedoc.json"]))
+        page = json.loads(files["bluedoc-page.json"])["fill"]["__BLUEDOC_DOC__"]
+        self.assertNotIn("../work", page)
+        self.assertNotIn('"repo":"."', page)
+        self.assertEqual(p.read_bytes(), before)
+
     def test_a_deck_or_a_listing_is_refused(self) -> None:
         for stem in ("acme-fit-deck", "acme-fit-listing"):
             with self.subTest(stem=stem):

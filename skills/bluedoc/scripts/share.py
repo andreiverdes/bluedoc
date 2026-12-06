@@ -4,7 +4,7 @@ GET/POST /__bluedoc/share and POST /__bluedoc/unshare).
 
 A share holds the doc's current revision only, in two or three text files:
   <stem>.bluedoc.json           the doc, verbatim but for what shared_copy leaves out: each diff block's repo (a local
-                                path), its diff inlined instead
+                                path), its diff inlined instead, and an evidence pin's repo path (its folder's name)
   bluedoc-page.json             what the bluedoc.ai viewer fills the template with:
       {"bluedoc": "share/1", "version": <bluedoc version>, "name": <stem>, "title": <shown title>, "rev": <meta.rev or
        null>, "boardGeo": <whether the page needs assets/board-geo.js at /*__BOARD_GEO__*/>,
@@ -64,6 +64,7 @@ Python 3.9+ standard library only.
 from __future__ import annotations
 
 import base64
+import copy
 import datetime as dt
 import hashlib
 import json
@@ -255,15 +256,38 @@ def _diff_blocks(x):
             yield from _diff_blocks(v)
 
 
+def _pins(x):
+    """Every evidence entry's code pin (codepin) that names a repo."""
+    if isinstance(x, list):
+        for v in x:
+            yield from _pins(v)
+    elif isinstance(x, dict):
+        pin = x.get("pin")
+        if isinstance(pin, dict) and isinstance(pin.get("repo"), str):
+            yield pin
+        for v in x.values():
+            yield from _pins(v)
+
+
+def _is_path(repo: str) -> bool:
+    return repo.startswith((".", "/", "~")) or "/" in repo or "\\" in repo
+
+
 def shared_copy(doc: dict, doc_path: Path) -> tuple[dict, bool]:
-    """The doc as a share carries it, and whether it differs from the doc: without each diff block's repo (a path from
-    the doc to a local checkout). Diffs are expanded first (diffref: the doc's diff cache, git, else GitHub through gh),
-    so the shared page and an import still draw them."""
-    if not any("repo" in b for b in _diff_blocks(doc)):
+    """The doc as a share carries it, and whether it differs from the doc, without the local paths it holds: each diff
+    block's repo (a path from the doc to a local checkout), its diff expanded first (diffref: the doc's diff cache, git,
+    else GitHub through gh) so the shared page and an import still draw it; and an evidence pin's repo when it is a path
+    (codepin: the repo root from the doc's folder), which becomes that folder's name, as a pin stamped outside the repo
+    reads."""
+    diffs = any("repo" in b for b in _diff_blocks(doc))
+    if not (diffs or any(_is_path(p["repo"]) for p in _pins(doc))):
         return doc, False
-    out, _ = diffref.expanded_copy(doc, doc_path, write_cache=False)
+    out = diffref.expanded_copy(doc, doc_path, write_cache=False)[0] if diffs else copy.deepcopy(doc)
     for b in _diff_blocks(out):
         b.pop("repo", None)
+    for p in _pins(out):
+        if _is_path(p["repo"]):
+            p["repo"] = Path(os.path.normpath(Path(doc_path).resolve().parent / p["repo"])).name or "repo"
     return out, True
 
 
