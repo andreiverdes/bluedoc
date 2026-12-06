@@ -360,9 +360,10 @@ class PageSync(ChromePage):
         self.toast(a, "approved")
         chip = "[document.querySelector('.bd-planchip').textContent, document.querySelector('.bd-key.approve').disabled, BP.planState().state]"
         self.assertEqual(a.ev(chip), ["Approved · rev 1", True, "approved"])
-        # rev 2 only marks a step done: still approved; rev 3 changes a step's text: approve again
+        # rev 2 only marks a step done: still approved, and Approve offers rev 2 too (Reapprove); rev 3 changes a step's
+        # text: approve again
         for key, field, says, disabled, state in (
-                ("step:steps/0/table", "status=done", "Approved · rev 1· progress in rev 2", True, "approved"),
+                ("step:steps/0/table", "status=done", "Approved · rev 1· progress in rev 2", False, "approved"),
                 ("step:steps/0/repo", "title=Acme: a new repo step", "Changes since approved rev 1", False, "stale")):
             with self.subTest(key):
                 r = self.tmp.run("build.py", "patch", self.plan, key, "--set", field, "--change", f"Acme: {key}.")
@@ -1438,6 +1439,53 @@ class Folds(ChromePage):
         r = self.tab(False).ev(self.CLOSE)
         self.assertEqual(len(set(r["hs"])), 1, f"it eased: {r['hs']}")
         self.assertEqual([r["open"], r["opts"], r["styled"]], [False, False, 0])
+        self.assertEqual(self.browser.errors, [])
+
+
+@unittest.skipUnless(CHROME, "set BLUEDOC_BROWSER_TESTS=1 to run the browser tests (BLUEDOC_CHROME: Chrome's path)")
+class Reapprove(ChromePage):
+    """A plan approved at rev 1 stays approved through a progress-only rev 2 (the chip says so), and its key offers
+    Approve rev 2: once approved there, it reads Approved · rev 2."""
+    KEY = "document.querySelector('.bd-anntb .bd-key.approve')"
+    CHIP = "document.querySelector('.bd-planchip:not(.arc)').textContent.replace(/\\s+/g, ' ').trim()"
+
+    def key(self, t: Tab) -> list:
+        return t.ev(f"[{self.KEY}.disabled, {self.KEY}.textContent.trim()]")
+
+    def approve(self, t: Tab) -> None:
+        t.ev(f"{self.KEY}.click()")
+        t.wait_for("(d => !!d && !d.querySelector('.ft .cp').hidden)(document.querySelector('.bd-approve[open]'))")   # connected: Send
+        t.ev("document.querySelector('.bd-approve[open] .ft .pri').click()")
+        self.toast(t, "approved")
+
+    def test_a_progress_rev_can_be_approved_again(self) -> None:
+        url = self.server.url_for(self.plan)
+        t = self.open(url)
+        t.wait_for(f"!!{self.KEY} && !{self.KEY}.disabled")
+        self.assertGreater(t.ev("BP.acceptRecommended('decisions')"), 0)
+        self.approve(t)
+        t.wait_for(f"{self.KEY}.textContent.trim() === 'Approved · rev 1'")
+        self.assertEqual(self.key(t), [True, "Approved · rev 1"])
+        # the picks reach the server before the reload (the page sends its state after a short debounce)
+        self.assertTrue(until(lambda: any("guests" in k for k in self.state(url))), "the picks never reached the server")
+        # the agent marks a step done: progress only, so rev 1's approval carries to rev 2
+        r = self.tmp.run("build.py", "patch", self.plan, "step:steps/0/table", "--set", "status=done", "--change", "Acme: the saved_carts table landed.")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        t.go(f"{self.base}{url}")
+        t.wait_for(f"{self.KEY}.textContent.trim() === 'Approve rev 2'")
+        self.assertEqual(self.key(t), [False, "Approve rev 2"])
+        self.assertEqual(t.ev(f"{self.KEY}._tip"), "You approved rev 1; rev 2 has changes since (progress only). Approve rev 2 too")
+        self.assertEqual(t.ev(self.CHIP), "Approved · rev 1· progress in rev 2")   # textContent: the sub's gap is CSS
+        self.approve(t)
+        t.wait_for(f"{self.KEY}.textContent.trim() === 'Approved · rev 2'")
+        self.assertEqual(self.key(t), [True, "Approved · rev 2"])
+        self.assertEqual(t.ev(self.CHIP), "Approved · rev 2")
+        ping = json.loads(self.server.req("GET", f"/__bluedoc/ping?path={quote(url)}", headers={"X-Bluedoc": "1"})[1])
+        self.assertEqual((ping["approval"]["rev"], ping["approval"]["carried"]), ("2", False))
+        # as the server seeds it, on a new load
+        t.go(f"{self.base}{url}")
+        t.wait_for(f"{self.KEY}.textContent.trim() === 'Approved · rev 2'")
+        self.assertEqual(self.key(t), [True, "Approved · rev 2"])
         self.assertEqual(self.browser.errors, [])
 
 

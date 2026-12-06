@@ -14735,6 +14735,8 @@ function paintPlan() {
   if (!APPROVABLE || OLD || VIEW_ONLY) return;
   paintAsk();
   const p = planState(), done = p.state === 'approved', revTxt = p.approvedRev ? ` · rev ${p.approvedRev}` : '';
+  // approved at an earlier rev and carried (progress only since): still approved, but the key offers this rev too
+  const again = approveAgain(p), lock = done && !again;
   // approved, but the reader has picked differently since: the agent hears it only with Request changes
   const moved = done ? Object.values(ITEMS).filter(x => x.pickChanged) : [];
   if (planChip) {
@@ -14749,22 +14751,27 @@ function paintPlan() {
   }
   // a plan can't be approved while a question asks for more (Tell me more, or Other on a brief's framework or theme, a
   // request for a new option): send it and wait for the agent's rev, or withdraw it
-  const asking = done ? [] : Object.values(ITEMS).filter(x => x.more || x.request);
-  approveKey.disabled = done || asking.length > 0; approveKey.classList.toggle('done', done);
-  approveKey.replaceChildren(ic(done ? 'tick' : 'check'), h('span', { class: 't' }, done ? 'Approved' + revTxt : 'Approve'));
-  approveKey.setAttribute('aria-label', done ? 'Approved' + revTxt : `Approve this ${AP_NOUN}`);
+  const asking = lock ? [] : Object.values(ITEMS).filter(x => x.more || x.request);
+  approveKey.disabled = lock || asking.length > 0; approveKey.classList.toggle('done', lock);
+  const keyTxt = again ? `Approve rev ${CUR.rev}` : lock ? 'Approved' + revTxt : 'Approve';
+  approveKey.replaceChildren(ic(lock ? 'tick' : 'check'), h('span', { class: 't' }, keyTxt));
+  approveKey.setAttribute('aria-label', again ? keyTxt : lock ? 'Approved' + revTxt : `Approve this ${AP_NOUN}`);
   // a plan is approved with every question answered: the key stays on; its dialog says which aren't and holds Approve.
   // Asking for more answers a question for now, so the tip says that first
-  const unanswered = IS_PLAN && !done ? Object.values(ITEMS).filter(x => x.choices && !idsOf(x.choice).length && !x.custom && !x.more).length : 0;
+  const unanswered = IS_PLAN && !lock ? Object.values(ITEMS).filter(x => x.choices && !idsOf(x.choice).length && !x.custom && !x.more).length : 0;
   approveKey._tip = asking.length ? `${asking.length} question${asking.length === 1 ? ' asks' : 's ask'} for more: ${asking.some(x => x.more === 'on' || x.requestPending) ? 'send it with Request changes and wait for the agent\'s next revision, or take it back' : 'wait for the agent\'s next revision, or withdraw the request'}`
     : unanswered ? `${unanswered} question${unanswered === 1 ? ' needs' : 's need'} an answer before you can approve this plan`
+    : again ? `You approved rev ${p.approvedRev}; rev ${CUR.rev} has changes since (progress only). Approve rev ${CUR.rev} too`
     : IS_SITE ? `Approve this website${revWord}, every page and pick in it: the agent applies it to the site's source`
     : IS_DESIGN ? `Approve this design${revWord}, every screen in it: the agent builds it with your picks` : `Approve this plan${revWord}: the agent goes ahead with it and your picks`;
-  if (done && approveDlg && approveDlg.open) approveDlg.close();
+  if (lock && approveDlg && approveDlg.open) approveDlg.close();
   ARC.paint();
 }
+// carried: the approval of an earlier rev holds (progress only since); Approve takes the current rev too
+function approveAgain(p) { return p.state === 'approved' && p.carried && !!CUR.rev && p.approvedRev !== CUR.rev; }
 function openApprove() {
-  if (planState().state === 'approved' || Object.values(ITEMS).some(x => x.more || x.request)) return;
+  const ps = planState();
+  if (ps.state === 'approved' && !approveAgain(ps) || Object.values(ITEMS).some(x => x.more || x.request)) return;
   MARKUP.flush(); saveTyped();
   if (!approveDlg) {
     const S = sendDialog({ cls: 'bd-approve', title: `Approve this ${AP_NOUN}`, tone: 'ok', icon: 'check', label: 'Approve', copyLabel: 'Copy approval',
