@@ -20,6 +20,9 @@ STATE = """(() => { const tb = document.querySelector('.bd-anntb');
 CENTRE = "(r => [r.left + r.width / 2, r.top + r.height / 2])(document.querySelector({}).getBoundingClientRect())"
 SHOWN = "(e => !!e && e.getClientRects().length > 0)(document.querySelector({}))"
 FOLD = ".bd-anntb > .bd-key.fold"
+# the page has settled: no finite animation or transition runs (closing the sidebar slides the dock, and the pen's
+# pill with it, to the column's new centre over ~150 ms; a click measured mid-slide lands on the next swatch)
+SETTLED = "document.getAnimations().every(a => a.playState !== 'running' || a.effect.getComputedTiming().iterations === Infinity)"
 
 
 @unittest.skipUnless(CHROME, "set BLUEDOC_BROWSER_TESTS=1 to run the browser tests (BLUEDOC_CHROME: Chrome's path)")
@@ -56,6 +59,7 @@ class CommentTools(ChromePage):
         if width != 1440:
             self.browser.call("Emulation.setDeviceMetricsOverride", {"width": width, "height": 844, "deviceScaleFactor": 1, "mobile": False}, t.session)
         t.ev("BP.sidebar({open: false}), scrollTo(0, 0)")
+        t.wait_for(SETTLED)
         return t
 
     def test_the_tools_are_dock_keys_their_keys_switch_and_esc_returns_to_view(self) -> None:
@@ -92,12 +96,13 @@ class CommentTools(ChromePage):
         # above the dock, its left edge over Element
         self.assertEqual(t.ev("(p => Math.round(p.left - document.querySelector('.bd-anntb > [data-m=point]').getBoundingClientRect().left))(document.querySelector('.bd-annb.opt').getBoundingClientRect())"), 1)
         self.assertLess(t.ev("document.querySelector('.bd-annb.opt').getBoundingClientRect().bottom"), t.ev("document.querySelector('.bd-anntb').getBoundingClientRect().top"))
-        t.wait_for("document.querySelector('.bd-annb.opt').getAnimations({subtree: true}).every(a => a.playState !== 'running')")   # the pill has settled under the pointer
+        t.wait_for(SETTLED)   # the pill has settled under the pointer: its own entrance and the dock under it
         self.click(t, ".bd-annb.opt [data-pen=violet]")
         self.click(t, ".bd-annb.opt [data-w='7']")
         self.assertEqual(t.ev("[localStorage.getItem('bluedoc:pen'), localStorage.getItem('bluedoc:pen-width')]"), ["violet", "7"])
         t.go(t.ev("location.href"))
         t.ev("BP.sidebar({open: false}), scrollTo(0, 0)")
+        t.wait_for(SETTLED)
         self.key(t, "d")
         self.assertEqual(t.ev("[...document.querySelectorAll('.bd-annb.opt [aria-pressed=true]')].map(b => b.dataset.pen || b.dataset.w)"), ["violet", "7"])
         x, y = t.ev("(r => [r.left + 40, r.bottom + 60])(document.querySelector('h1').getBoundingClientRect())")
