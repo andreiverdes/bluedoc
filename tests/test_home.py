@@ -290,10 +290,13 @@ class HomeSlices(ChromePage):
         self.docs.mkdir(parents=True)
         src = json.loads((EXAMPLES / "acme-orders.bluedoc.json").read_text(encoding="utf-8"))
         now = time.time()
+        # all of them today, so the page groups them under one day: just after midnight the steps shrink
+        midnight = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))
+        step = min(30.0, (now - midnight) / (self.N + 2))
         for i in range(self.N):
             p = self.docs / f"doc-{i:02}.bluedoc.json"
             p.write_text(json.dumps({**src, "id": f"doc-{i:02}", "title": f"Doc {i:02}"}), encoding="utf-8")
-            os.utime(p, (now - 30 * (i + 1),) * 2)   # doc-00 newest
+            os.utime(p, (now - step * (i + 1),) * 2)   # doc-00 newest
         self.assertEqual(self.tmp.run("serve.py", "add", self.docs).returncode, 0)
         self.server = Server(self.tmp)
         self.server.start()
