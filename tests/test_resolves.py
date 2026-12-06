@@ -152,7 +152,8 @@ class ResolvesOnThePage(unittest.TestCase):
         self.assertTrue(got[pin].get("resolvedAt"))
         self.assertEqual(got[gen]["status"], "open", "a comment the revision doesn't list was resolved")
         self.assertEqual(got[late]["status"], "pending", "a pending comment was resolved")
-        self.assertEqual(until(lambda: self.stored(pin).get("status")), "resolved", "the agent's resolution wasn't saved")
+        # the server may still hold the Send's `open` a moment: wait for the resolution itself
+        self.assertEqual(until(lambda: self.stored(pin).get("status") == "resolved" and "resolved"), "resolved", "the agent's resolution wasn't saved")
         t.ev("document.querySelector('[role=radio][data-f=\"all\"]').click()")
         card = f"document.querySelector('li[data-id=\"{pin}\"]')"
         self.assertEqual(t.wait_for(f"{card}?.querySelector('.sago')?.textContent"), f"Resolved by the agent in rev {rev}")
