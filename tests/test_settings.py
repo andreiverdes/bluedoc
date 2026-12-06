@@ -123,6 +123,14 @@ class Precedence(unittest.TestCase):
         write_settings(self.tmp.home, {"planHook": "no", "chrome": 3, "fontDirs": "/a", "other": 1})
         self.assertEqual(settings.load(), {}, "values of the wrong shape are the default")
 
+    def test_save_keeps_the_keys_it_doesnt_know(self) -> None:
+        # another version's keys: one this version doesn't know, one of a shape it doesn't read; both stay as they are
+        write_settings(self.tmp.home, {"futureKey": {"x": 1}, "chrome": ["a newer shape"], "planHook": True})
+        self.assertEqual(settings.save({"fontDirs": ["/a"]}), {"planHook": True, "fontDirs": ["/a"]})
+        self.assertEqual(json.loads((self.tmp.home / "settings.json").read_text(encoding="utf-8")),
+                         {"futureKey": {"x": 1}, "chrome": ["a newer shape"], "planHook": True, "fontDirs": ["/a"]})
+        self.assertEqual(settings.load(), {"planHook": True, "fontDirs": ["/a"]})
+
     def test_home_names_and_icons_take_a_short_name_a_known_icon_or_one_emoji(self) -> None:
         ok = {"pinned": ["/w/acme-shop"], "names": {"/w/acme-shop": "Acme Shop"},
               "icons": {"/w/acme-shop": {"emoji": "🛒"}, "/w/acme-fit": {"icon": "Rocket"}, "/w/acme-hr": {"emoji": "👩🏽‍💻"},

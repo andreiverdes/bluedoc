@@ -16,8 +16,10 @@
                                 and its icon ({"icon": one of PROJECT_ICONS} or {"emoji": one emoji}) (serve.py
                                 index); no environment variable, the home page's project menu writes it
 
-An environment variable that is set (not empty) wins over the file, the file over the default. Python 3.9+ standard
-library only."""
+An environment variable that is set (not empty) wins over the file, the file over the default.
+
+Other bluedoc versions share the file: save() keeps every key it doesn't change as the file has it, a key this version
+doesn't know or of a shape it doesn't read included. Python 3.9+ standard library only."""
 from __future__ import annotations
 
 import json
@@ -118,18 +120,24 @@ def valid(name: str, value) -> bool:
     return False
 
 
-def load() -> dict:
-    """settings.json's known keys of the right shape; an unreadable file is empty."""
+def _read() -> dict:
+    """settings.json's whole content, keys this version doesn't know included; {} when it is missing or unreadable."""
     try:
         data = json.loads(settings_file().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return {k: v for k, v in data.items() if valid(k, v)} if isinstance(data, dict) else {}
+    return data if isinstance(data, dict) else {}
+
+
+def load() -> dict:
+    """settings.json's known keys of the right shape; an unreadable file is empty."""
+    return {k: v for k, v in _read().items() if valid(k, v)}
 
 
 def save(changes: dict) -> dict:
-    """Merge changes into settings.json (None removes a key) with an atomic replace; the file's new content."""
-    data = load()
+    """Merge changes into settings.json (None removes a key) with an atomic replace, every other key kept as the file
+    has it; the file's known keys of the right shape, as load reads them."""
+    data = _read()
     for k, v in changes.items():
         if v is None:
             data.pop(k, None)
@@ -140,7 +148,7 @@ def save(changes: dict) -> dict:
     tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     tmp.replace(p)
-    return data
+    return {k: v for k, v in data.items() if valid(k, v)}
 
 
 def env_value(name: str, raw: str):
