@@ -63,6 +63,20 @@ class AnswerCard(ChromePage):
         self.assertEqual(r.returncode, 0, r.stderr)
         return path, self.server.url_for(path)
 
+    def test_a_compare_view_shows_what_changed_on_a_question(self) -> None:
+        # the question loses its details: its What changed shows on the card, not behind More details (hidden then)
+        r = self.tmp.run("build.py", "patch", self.plan, "item:decisions/retention", "--set", "sub=Recommend 90 days: Acme's carts turn over fast.",
+                         "--set", "detail=null", "--change", "Retention shortened after the Acme order data.")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        url = self.server.url_for(self.plan)
+        a = self.open(url)
+        a.go(f"{self.base}{url}?diff=1")
+        a.wait_for(f"{Q}.classList.contains('bd-chg-mod')")
+        box = f"{Q}.querySelector('.bd-chgbox')"
+        self.assertEqual(a.ev(f"[{box}.checkVisibility(), [...{box}.querySelectorAll('dt')].map(d => d.textContent), {box}.querySelector('dd ins').textContent.includes('90 days')]"),
+                         [True, ["Subtitle", "Details"], True])
+        self.assertEqual(self.browser.errors, [])
+
     def test_a_saved_comment_on_a_docs_question_is_a_change_request(self) -> None:
         # a docs page has Request changes and Send answers: a question's comment (and Tell me more) goes with Request
         # changes, its pick with Send answers; Save empties the field and the comment shows once, not sent

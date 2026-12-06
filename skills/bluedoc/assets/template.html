@@ -14176,8 +14176,10 @@ function compareChecklist(o, n) {
     if (!rows.length) continue;
     cnt.mod++;
     x.head.insertBefore(chgTag('mod'), x.head.querySelector('.bp-cl-noteic'));
-    x.body.prepend(chgBox(rows));
-    if (x.li.classList.contains('empty')) x.refresh();
+    // a question's body is its More details, hidden until pressed (and the key too when it has none): its box goes
+    // on the card, under the row, where it opens and closes with the card
+    if (x.card) x.li.firstElementChild.after(chgBox(rows));
+    else { x.body.prepend(chgBox(rows)); if (x.li.classList.contains('empty')) x.refresh(); }
     openItem(x);
     markChg(x.li, 'mod', it.text);
   }
