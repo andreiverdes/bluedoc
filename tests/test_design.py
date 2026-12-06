@@ -7,7 +7,10 @@ checked. Each banned construct in a screen file is one ERROR. An edit to a scree
 in place that changes the approval hash, and the old rev's HTML stays readable. Each link lint row (data-nav targets,
 kinds, names, labels, entry, layout, reach) fires on a scratch board; `layout: "flow"` puts reached screens in depth
 columns; each icon layer lint row fires, and layers join the revision and the approval hash. Every revision records
-its links and the page gets them, with board-geo.js inlined only into design pages. `new design --target mobile
+its links and the page gets them, with board-geo.js inlined only into design pages. Every revision also records, per
+artboard, one hash of the local files its screen loads (`kit`: framework files, linked CSS and JS followed through
+@import, url() and imports, inside the doc's folder only), so a kit-only edit marks every screen that loads it in the
+compare view and the revision list, while a revision recorded before kit hashes marks nothing. `new design --target mobile
 --icons` builds clean once filled in, and `new design --target presentation` is refused with a pointer to `new
 presentation`. `new presentation` writes a three-slide deck in one column that builds clean once filled in; speaker
 notes over 2 KB are an ERROR, and so is a phone artboard in a presentation, while a design may hold a slide. The bundled
@@ -24,6 +27,7 @@ import json
 import re
 import shutil
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from urllib.parse import quote
@@ -503,6 +507,110 @@ class Icons(Scratch):
         self.assertEqual(self.tmp.run("build.py", self.doc_path).returncode, 0)
         self.assertEqual(build.screen_source(self.doc_path, "app-icon/fg.svg", rev="A"), self.FG)
         self.assertIn('r="20"', build.screen_source(self.doc_path, "app-icon/fg.svg"))
+
+
+# three screens that load one shared kit: kit.js (importing draw.js, which re-exports deep.js) and kit.css (an
+# @import of base.css, a url() to an image and one to an http URL), and references build.py must skip: a file outside
+# the doc's folder, data: and an absolute path (screen lint refuses network URLs in the screen itself)
+KIT_SCREEN = ('<link rel="stylesheet" href="kit.css"><script src="kit.js?v=1"></script>'
+              '<script src="../../outside.js"></script>'
+              '<img src="data:image/png;base64,AA==" alt=""><img src="/abs.png" alt="">'
+              '<main data-bd="{0}"><span data-logo></span>{0}</main>')
+KIT_FILES = {"kit.js": "import { draw } from './draw.js';\ndraw();\n", "draw.js": 'export * from "./deep.js";\n',
+             "deep.js": "export const draw = () => 1;\n", "base.css": ":root { --gap: 8px; }\n",
+             "kit.css": '@import "base.css";\n[data-logo] { background: url(img/logo.svg) }\n'
+                        "b { background: url(https://cdn.example.com/a.png) }\n"}
+
+
+class KitHashes(Scratch):
+    """Each revision records, per artboard, one hash of the local files its screen loads (`kit`), so editing a shared
+    file is a change to every screen that loads it, while `screens` stays each screen file's own hash."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.doc_path = self.tmp.dir / "proj" / "scratch.bluedoc.json"
+        self.design = self.tmp.dir / "proj" / "scratch.design"
+        self.doc = scratch_doc([phone("a"), phone("b"), phone("c")])
+        self.doc["changes"] = ["First."]
+        self.write(self.doc, {aid: KIT_SCREEN.format(aid) for aid in "abc"})
+        for name, text in {**KIT_FILES, "img/logo.svg": SVG.format("<circle r='4'/>")}.items():
+            (self.design / name).parent.mkdir(exist_ok=True)
+            (self.design / name).write_text(text, encoding="utf-8")
+        (self.tmp.dir / "outside.js").write_text("// outside the doc's folder\n", encoding="utf-8")
+
+    def build(self) -> str:
+        r = self.tmp.run("build.py", self.doc_path)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stderr
+
+    def bump(self, change: str) -> None:
+        self.doc["meta"]["rev"] = build.next_rev(self.doc["meta"]["rev"])
+        self.doc["changes"] = [change]
+        self.doc_path.write_text(json.dumps(self.doc, indent=1) + "\n", encoding="utf-8")
+
+    def edit(self, name: str, text: str) -> None:
+        f = self.design / name
+        f.write_text(f.read_text(encoding="utf-8") + text, encoding="utf-8")
+
+    def revs(self) -> list[dict]:
+        return build.load_history(build.history_path(self.doc_path))["revs"]
+
+    def test_a_kit_edit_changes_every_screens_kit_and_a_screen_edit_only_its_own_screen(self) -> None:
+        self.build()
+        one = self.revs()[-1]
+        self.assertEqual(sorted(one["kit"]), ["a", "b", "c"])
+        self.assertEqual(len(set(one["kit"].values())), 1, "the same files, the same hash")
+        self.bump("New logo.")
+        self.edit("kit.js", "// the new logo\n")
+        self.build()
+        two = self.revs()[-1]
+        self.assertEqual(two["rev"], "B")
+        self.assertEqual(two["screens"], one["screens"], "no screen file changed")
+        self.assertTrue(all(two["kit"][a] != one["kit"][a] for a in "abc"), "kit.js changed for all three")
+        self.bump("Screen a: new heading.")
+        self.edit("a.html", "<p>New</p>")
+        self.build()
+        three = self.revs()[-1]
+        self.assertEqual([a for a in "abc" if three["screens"][a] != two["screens"][a]], ["a"])
+        self.assertEqual(three["kit"], two["kit"])
+        page = build.embed_history(build.load_history(build.history_path(self.doc_path)), self.doc)
+        self.assertEqual([r["kit"] for r in page["revs"]], [one["kit"], two["kit"], three["kit"]], "the page gets every rev's kit")
+
+    def test_import_chains_css_imports_and_urls_count_and_outside_files_do_not(self) -> None:
+        self.build()
+        for name, counts in (("deep.js", True), ("base.css", True), ("img/logo.svg", True), ("../../outside.js", False)):
+            with self.subTest(name=name):
+                before = self.revs()[-1]["kit"]
+                self.edit(name, "\n/* edited */\n")
+                out = self.build()
+                after = self.revs()[-1]["kit"]
+                if counts:
+                    self.assertIn("updated in place (files loaded by a, b, c", out)
+                    self.assertTrue(all(after[a] != before[a] for a in "abc"))
+                else:
+                    self.assertIn("rev A unchanged", out)
+                    self.assertEqual(after, before)
+
+    def test_screen_deps_follows_the_declared_framework_and_skips_screens_without_local_files(self) -> None:
+        board = board_of(self.doc)
+        board["frameworks"] = [{"id": "acme", "label": "Acme kit", "files": ["scratch.design/deep.js"]}]
+        board["artboards"][2]["framework"] = "acme"
+        (self.design / "b.html").write_text('<main data-bd="b">b</main>', encoding="utf-8")
+        (self.design / "c.html").write_text('<main data-bd="c">c</main>', encoding="utf-8")
+        deps = build.screen_deps(self.doc, self.doc_path)
+        self.assertEqual(sorted(deps), ["a", "c"], "b loads no local file")
+        self.edit("deep.js", "// edited\n")
+        again = build.screen_deps(self.doc, self.doc_path)
+        self.assertTrue(again["a"] != deps["a"] and again["c"] != deps["c"])
+
+    def test_a_revision_recorded_before_kit_hashes_gets_them_unchanged(self) -> None:
+        self.build()
+        hp = build.history_path(self.doc_path)
+        h = json.loads(hp.read_text(encoding="utf-8"))
+        kit = h["revs"][-1].pop("kit")
+        hp.write_text(json.dumps(h), encoding="utf-8")
+        self.assertIn("rev A unchanged", self.build())
+        self.assertEqual(self.revs()[-1]["kit"], kit)
 
 
 class LinksInTheHistoryAndThePage(Scratch):
@@ -1270,6 +1378,79 @@ class ThemeScheme(unittest.TestCase):
             t.wait_for(f"document.documentElement.dataset.hzTheme === {json.dumps(scheme)}")
             self.assertEqual(t.ev(lightness) < 0.3, scheme == "dark", tid)
         self.assertEqual(browser.errors, [])
+
+
+@unittest.skipUnless(CHROME, "set BLUEDOC_BROWSER_TESTS=1 to run the browser tests (BLUEDOC_CHROME: Chrome's path)")
+class KitCompare(ChromePage):
+    """Compare (?diff=1) after an edit to the kit three screens load (the board's framework files) and nothing else:
+    all three are Changed and the revision list names them; against a revision recorded before kit hashes were,
+    nothing is."""
+
+    TITLES = {"orders": "Acme orders", "order": "Acme order", "account": "Acme account"}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.doc = self.docs / "acme-kit.bluedoc.json"
+        design = self.docs / "acme-kit.design"
+        design.mkdir()
+        for aid in self.TITLES:
+            (design / f"{aid}.html").write_text(f'<main data-bd="{aid}"><span data-logo></span>{aid}</main>\n', encoding="utf-8")
+        (design / "kit.css").write_text("[data-logo] { display: block; width: 24px; height: 24px; background: url(logo.svg) }\n", encoding="utf-8")
+        (design / "logo.svg").write_text(SVG.format("<circle cx='54' cy='54' r='40'/>"), encoding="utf-8")
+        self.kit = design / "kit.js"
+        self.kit.write_text("document.querySelectorAll('[data-logo]').forEach(e => e.title = 'Acme');\n", encoding="utf-8")
+        board = {"type": "board", "id": "main", "targets": ["web"], "framework": "acme",
+                 "frameworks": [{"id": "acme", "label": "Acme kit", "files": ["acme-kit.design/kit.css", "acme-kit.design/kit.js"]}],
+                 "artboards": [{"id": aid, "title": t, "fidelity": "hifi", "w": 600, "h": 400} for aid, t in self.TITLES.items()]}
+        self.data = {"id": "acme-kit", "title": "Acme kit", "changes": ["First."],
+                     "meta": {"org": "Acme Corp", "kind": "Design", "type": "design", "rev": "1", "date": "2026-11-25"},
+                     "sections": [{"id": "brief", "title": "Brief", "blocks": [{"type": "text", "md": "The Acme kit."}]},
+                                  {"id": "screens", "title": "Screens", "blocks": [board]}]}
+        self.write_and_build()
+
+    def write_and_build(self) -> None:
+        self.doc.write_text(json.dumps(self.data), encoding="utf-8")
+        r = self.tmp.run("build.py", self.doc)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def to_rev2(self) -> None:
+        """Rev 2: only kit.js changes (the logo's new title)."""
+        self.kit.write_text(self.kit.read_text(encoding="utf-8").replace("'Acme'", "'Acme Corp'"), encoding="utf-8")
+        self.data["meta"]["rev"], self.data["changes"] = "2", ["New logo."]
+        self.write_and_build()
+
+    def compare(self) -> tuple[list, list]:
+        status, raw = self.server.req("POST", "/__bluedoc/unlock", b"{}", {"Content-Type": "application/json", "X-Bluedoc": "1"})
+        self.assertEqual(status, 200, raw)
+        t = Tab(self.browser)
+        t.go(f"{self.base}{self.server.url_for(self.doc)}?diff=1&key={json.loads(raw)['token']}")
+        t.wait_for("(b => b && b.artboards.length === 3)(BP.board()) && !!BP.compare()")
+        time.sleep(0.5)
+        changes = t.ev("BP.compare().changes")
+        t.ev("BP.revisionsRail({open: true})")
+        scr = t.ev("[...document.querySelectorAll('.bd-rvr .rv-scr')].map(p => p.textContent)")
+        return changes, scr
+
+    def test_a_kit_only_edit_marks_every_screen_that_loads_it(self) -> None:
+        self.to_rev2()
+        h = build.load_history(build.history_path(self.doc))
+        self.assertEqual(h["revs"][0]["screens"], h["revs"][1]["screens"], "no screen file changed")
+        changes, scr = self.compare()
+        self.assertEqual(sorted(c["label"] for c in changes if c["kind"] == "mod"), sorted(self.TITLES.values()), changes)
+        self.assertEqual(scr, ["Screens changed: Acme orders, Acme order, Acme account"])
+        self.assertEqual(self.browser.errors, [])
+
+    def test_a_revision_without_kit_hashes_marks_nothing_extra(self) -> None:
+        hp = build.history_path(self.doc)
+        h = json.loads(hp.read_text(encoding="utf-8"))
+        h["revs"][0].pop("kit")   # rev 1 as recorded before kit hashes were
+        hp.write_text(json.dumps(h), encoding="utf-8")
+        self.to_rev2()
+        self.assertNotIn("kit", build.load_history(hp)["revs"][0])
+        changes, scr = self.compare()
+        self.assertEqual(changes, [])
+        self.assertEqual(scr, [])
+        self.assertEqual(self.browser.errors, [])
 
 
 if __name__ == "__main__":

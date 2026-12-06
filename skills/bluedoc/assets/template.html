@@ -3687,11 +3687,12 @@ const REVS = (() => {
   if (!HIST) return [cur];
   const blk = ref => ref[0] === '@' ? (([i, j]) => PRISTINE.sections[i].blocks[j])(ref.slice(1).split('/').map(Number)) : HIST.blocks[ref];
   // a design's revisions also carry `screens` ({artboard id: hash of its screen file; "<id>/<file>": an icon
-  // layer's}) and `links` (the board's links as build.py read them: [{from, el, to, kind, label?, edge?}])
-  const out = HIST.revs.map(r => r.head ? { rev: r.rev, date: r.date, built: r.built, screens: r.screens || null, links: r.links || [],
+  // layer's}), `kit` ({artboard id: hash of the local files its screen loads}; none before build.py recorded it)
+  // and `links` (the board's links as build.py read them: [{from, el, to, kind, label?, edge?}])
+  const out = HIST.revs.map(r => r.head ? { rev: r.rev, date: r.date, built: r.built, screens: r.screens || null, kit: r.kit || null, links: r.links || [],
     get doc() { return this._d ||= { ...r.head, sections: r.sections.map(s => ({ ...s, blocks: s.blocks.map(blk) })) }; } } : null).filter(Boolean);
   const curH = HIST.revs.find(r => !r.head) || {};
-  cur.built = curH.built || ''; cur.screens = curH.screens || null; cur.links = curH.links || [];
+  cur.built = curH.built || ''; cur.screens = curH.screens || null; cur.kit = curH.kit || null; cur.links = curH.links || [];
   out.push(cur);
   return out;
 })();
@@ -11951,8 +11952,9 @@ function renderBoard(b) {
     return true;
   };
 
-  /* compare view: artboards badged New, Changed (its JSON or its screen's hash), Moved (only its x, y: its old place
-     outlined) or Removed (a ghost at its old place); links New, Changed (target, kind or label) or Removed (a ghost arrow) */
+  /* compare view: artboards badged New, Changed (its JSON, its screen's hash or its kit's: kitDiffers), Moved (only its
+     x, y: its old place outlined) or Removed (a ghost at its old place); links New, Changed (target, kind or label) or
+     Removed (a ghost arrow) */
   B.compare = o => {
     const was = new Map(boardAbs(boardOf(o)).map(a => [a.id, a])), hs = BASE.screens || {}, hv = VIEW.screens || {};
     // a screen's hashes: its screen file, or an icon artboard's layers ("<id>/<file>")
@@ -11968,7 +11970,7 @@ function renderBoard(b) {
     for (const x of B.frames.values()) {
       const id = x.a.id, a = was.get(id);
       if (!a) mark(x, 'add');
-      else if (canon(noPos(a)) !== canon(noPos(x.a)) || hashOf(hs, id) !== hashOf(hv, id)) mark(x, 'mod');
+      else if (canon(noPos(a)) !== canon(noPos(x.a)) || hashOf(hs, id) !== hashOf(hv, id) || kitDiffers(BASE, VIEW, id)) mark(x, 'mod');
       else if (canon(a) !== canon(x.a)) {
         mark(x, 'mod', 'Moved');
         const p = oldAt.get(id);
@@ -14571,10 +14573,13 @@ function showChg(i) {
   if (chgBtns[chgAt]) revTabScrollTo(chgBtns[chgAt]);
 }
 const gotoChg = step => showChg(chgAt + step);
-// a design's revision: the titles of the screens it added, changed (JSON or screen hash) or removed since prev
+// whether the local files artboard id's screen loads (build.py screen_deps) differ between revisions p and q; only when
+// both carry `kit`, so a revision built before kit hashes were recorded marks nothing
+function kitDiffers(p, q, id) { return !!(p.kit && q.kit) && (p.kit[id] ?? null) !== (q.kit[id] ?? null); }
+// a design's revision: the titles of the screens it added, changed (JSON, screen hash or kit hash) or removed since prev
 function screensChanged(prev, r) {
   const a = new Map(boardAbs(boardOf(prev.doc)).map(x => [x.id, x])), b = boardAbs(boardOf(r.doc)), ha = prev.screens || {}, hb = r.screens || {};
-  const out = b.filter(x => !a.has(x.id) || canon(a.get(x.id)) !== canon(x) || (ha[x.id] ?? null) !== (hb[x.id] ?? null)).map(x => x.title || x.id);
+  const out = b.filter(x => !a.has(x.id) || canon(a.get(x.id)) !== canon(x) || (ha[x.id] ?? null) !== (hb[x.id] ?? null) || kitDiffers(prev, r, x.id)).map(x => x.title || x.id);
   for (const [id, x] of a) if (!b.some(y => y.id === id)) out.push(`${x.title || id} (removed)`);
   return out;
 }

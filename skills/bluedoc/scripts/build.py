@@ -147,7 +147,7 @@ import sys
 from html import escape as escape_html
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -1302,6 +1302,122 @@ def screen_hashes(doc: dict, doc_path: Path) -> dict[str, str | None]:
     return {**out, **listing.file_hashes(doc, doc_path)} if listing.listing_of(doc) else out
 
 
+# screen_deps: how deep it follows references from a screen, and how many files it hashes for one artboard
+DEP_DEPTH, DEP_FILES = 12, 500
+DEP_EXTERNAL = re.compile(r"(?i)^(?:[a-z][a-z0-9+.-]*:|//|#|/)")   # http(s), data:, //host, #frag, /absolute
+CSS_DEP = re.compile(r"""@import\s+(?:url\(\s*)?(['"]?)([^'"()\s;]+)\1|url\(\s*(['"]?)([^'")]+?)\3\s*\)""")
+JS_DEP = re.compile(r"""\bimport\s*(?:[\w$*{}\s,]+?\s*from\s*)?(['"])([^'"\n]+)\1"""
+                    r"""|\bexport\s*(?:\*(?:\s*as\s+[\w$]+)?|\{[^}]*\})\s*from\s*(['"])([^'"\n]+)\3""")
+
+
+def _css_deps(text: str) -> list[str]:
+    return [m[2] or m[4] for m in CSS_DEP.finditer(text)]
+
+
+def _js_deps(text: str) -> list[str]:
+    return [m[2] or m[4] for m in JS_DEP.finditer(text)]
+
+
+class _ScreenRefs(HTMLParser):
+    """A screen fragment's references to other files: elements' src, href, srcset and poster, url() and @import in its
+    style attributes and <style> elements, and the static imports of its inline module scripts."""
+    ATTRS = {"script": ("src",), "link": ("href",), "img": ("src", "srcset"), "source": ("src", "srcset"),
+             "video": ("src", "poster"), "audio": ("src",), "track": ("src",), "image": ("href",), "use": ("href",)}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.refs: list[str] = []
+        self._in: str | None = None
+
+    def handle_starttag(self, tag, attrs):
+        d = {k: v for k, v in attrs if v}
+        for k in self.ATTRS.get(tag, ()):
+            if k in d:
+                self.refs += [c.split()[0] for c in d[k].split(",") if c.strip()] if k == "srcset" else [d[k]]
+        if "style" in d:
+            self.refs += _css_deps(d["style"])
+        module = tag == "script" and "src" not in d and d.get("type", "").strip().lower() == "module"
+        self._in = "css" if tag == "style" else "js" if module else None
+
+    def handle_endtag(self, tag):
+        self._in = None
+
+    def handle_data(self, data):
+        if self._in:
+            self.refs += _css_deps(data) if self._in == "css" else _js_deps(data)
+
+
+def _local_dep(ref: str, base: Path, root: Path) -> Path | None:
+    """The file ref names, relative to the file base, when it is an existing file inside root; else None."""
+    ref = ref.strip()
+    if not ref or DEP_EXTERNAL.match(ref):
+        return None
+    rel = unquote(ref.split("#", 1)[0].split("?", 1)[0])
+    if not rel:
+        return None
+    f = (base.parent / rel).resolve()
+    return f if root in f.parents and f.is_file() else None
+
+
+def _dep_file(f: Path) -> tuple[str, list[str]] | None:
+    """(the hash of f's bytes, the references it makes: a stylesheet's url() and @import, a script's static imports);
+    None when f is unreadable."""
+    try:
+        data = f.read_bytes()
+    except OSError:
+        return None
+    suf = f.suffix.lower()
+    text = data.decode("utf-8", errors="replace") if suf in (".css", ".js", ".mjs") else ""
+    return hashlib.sha1(data).hexdigest()[:16], _css_deps(text) if suf == ".css" else _js_deps(text)
+
+
+def screen_deps(doc: dict, doc_path: Path, texts: dict[str, str | None] | None = None) -> dict[str, str]:
+    """{artboard id: one hash of the local files its screen loads}: the framework files the board declares for it, and
+    what its screen file references (scripts, stylesheets, images, media, inline url()), followed through linked CSS
+    (url(), @import) and scripts (static import/export ... from), each resolved relative to the file naming it. Only
+    files inside the doc's folder count (no http(s), data:, # or absolute URLs); the screen file itself is screen_hashes'.
+    The hash covers the sorted (path relative to the doc's folder, hash of its bytes) pairs. Artboards without local
+    files are absent, as are icon artboards, live pages, uploaded shots and every storelisting (their own hashes).
+    texts ({artboard id: text}) stands in for the screen files."""
+    if listing.listing_of(doc):
+        return {}
+    doc_path = Path(doc_path)
+    root = doc_path.parent.resolve()
+    board = board_of(doc) or {}
+    fws = {f["id"]: f["files"] for f in board.get("frameworks") or []
+           if isinstance(f, dict) and isinstance(f.get("files"), list) and "store" not in f}
+    cache: dict[Path, tuple[str, list[str]] | None] = {}
+    out: dict[str, str] = {}
+    for a in _artboards(doc):
+        if is_icons(a) or is_live(a) or listing.is_image_shot(a):
+            continue
+        screen = (doc_path.parent / screen_rel(doc_path, a)).resolve()
+        fw = fws.get(str(a.get("framework") or board.get("framework") or "plain")) or []
+        todo = [(_local_dep(f, doc_path, root), 0) for f in fw if isinstance(f, str)]
+        text = texts[a["id"]] if texts is not None and a["id"] in texts else _read_text(screen)
+        if text is not None:
+            p = _ScreenRefs()
+            p.feed(text)
+            p.close()
+            todo += [(_local_dep(r, screen, root), 0) for r in p.refs]
+        seen: dict[Path, str] = {}
+        while todo and len(seen) < DEP_FILES:
+            f, depth = todo.pop(0)
+            if f is None or f == screen or f in seen:
+                continue
+            if f not in cache:
+                cache[f] = _dep_file(f)
+            if cache[f] is None:
+                continue
+            h, refs = cache[f]
+            seen[f] = h
+            if depth < DEP_DEPTH:
+                todo += [(_local_dep(r, f, root), depth + 1) for r in refs]
+        if seen:
+            out[a["id"]] = _hash(sorted([f.relative_to(root).as_posix(), h] for f, h in seen.items()))
+    return out
+
+
 def approval_hash(doc, doc_path: Path | None = None, screens: dict[str, str | None] | None = None) -> str:
     """The docHash an approval carries: sha256 of the doc's canonical JSON (sorted keys, no spaces), and for a doc
     with a board also of its screen and icon layer hashes, so editing a screen or a layer asks for approval again.
@@ -2353,7 +2469,8 @@ def contract_level(doc: dict, doc_path: Path | None) -> str:
         h = load_history(history_path(Path(doc_path)))
         entry = next((r for r in h["revs"] if r.get("rev") == rev), None)
         same = (entry is not None and json.dumps(restore(h, entry), sort_keys=True) == json.dumps(doc, sort_keys=True)
-                and entry.get("screens") == (screen_hashes(doc, doc_path) or None))
+                and entry.get("screens") == (screen_hashes(doc, doc_path) or None)
+                and ("kit" not in entry or entry["kit"] == screen_deps(doc, doc_path)))
     except (OSError, ValueError, KeyError, TypeError):
         return "error"
     return "warn" if same else "error"
@@ -3127,8 +3244,10 @@ def record(h: dict, doc: dict, doc_path: Path | None = None, *, keep_screens: bo
     """Put doc into the history under its meta.rev. Returns what happened, for the build log. With doc_path, a
     design doc's screen files and icon layers join the revision: their text goes into the history's html pool, by
     _hash, and the entry maps artboard ids (a layer: "<id>/<file>") to those hashes (screens) and lists the board's
-    links (links_of; no key when there are none). texts ({artboard id: text}) stands in for the files.
-    keep_screens keeps the screens and links the history already holds for this rev: cmd_patch records the version a
+    links (links_of; no key when there are none), and maps artboard ids to the hash of the local files their screens
+    load (screen_deps: kit; no key when none do), so a change to a shared script, stylesheet or image changes the
+    revision too. texts ({artboard id: text}) stands in for the files.
+    keep_screens keeps the screens, links and kit the history already holds for this rev: cmd_patch records the version a
     patch replaces, whose files the reader's change may already have rewritten."""
     meta = doc.get("meta") or {}
     rev = str(meta.get("rev") or "")
@@ -3140,6 +3259,8 @@ def record(h: dict, doc: dict, doc_path: Path | None = None, *, keep_screens: bo
         entry["screens"] = last["screens"]
         if last.get("links"):
             entry["links"] = last["links"]
+        if last.get("kit"):
+            entry["kit"] = last["kit"]
     else:
         if texts is None:
             texts = read_screens(doc, doc_path) if doc_path is not None else {}
@@ -3157,18 +3278,27 @@ def record(h: dict, doc: dict, doc_path: Path | None = None, *, keep_screens: bo
             caps = listing.file_hashes(doc, doc_path)
             if caps:
                 entry["screens"] = {**entry.get("screens", {}), **caps}
+        kit = screen_deps(doc, doc_path, texts) if doc_path is not None else {}
+        if kit:
+            entry["kit"] = kit
     if last:
         same = json.dumps(restore(h, last), sort_keys=True) == json.dumps(doc, sort_keys=True)
         moved = sorted(a for a in set(last.get("screens") or {}) | set(entry.get("screens") or {})
                        if (last.get("screens") or {}).get(a) != (entry.get("screens") or {}).get(a))
-        if same and not moved:
+        # a revision recorded before kit hashes were has no `kit`: it gets this build's, as unchanged
+        was_kit, kit = last.get("kit"), entry.get("kit") or {}
+        kit_moved = [] if was_kit is None else sorted(a for a in set(was_kit) | set(kit) if was_kit.get(a) != kit.get(a))
+        if same and not moved and not kit_moved:
             msg = f"rev {rev} unchanged"
             if last.get("links") != entry.get("links"):   # recorded before links were: add them, keep the rest
                 last.pop("links", None)
                 last.update({"links": entry["links"]} if "links" in entry else {})
+            if was_kit is None and kit:
+                last["kit"] = kit
         else:
             revs[-1] = entry
-            what = f"screens {', '.join(moved)}" if same else "text"
+            parts = ([f"screens {', '.join(moved)}"] if moved else []) + ([f"files loaded by {', '.join(kit_moved)}"] if kit_moved else [])
+            what = "; ".join(parts) if same else "text"
             msg = f"rev {rev} updated in place ({what}; bump meta.rev to keep the previous version as its own revision)"
     elif any(r["rev"] == rev for r in revs):
         return f"ERROR history: meta.rev {rev} is an earlier revision of this doc; bump it past {revs[-1]['rev']}"
@@ -3212,6 +3342,8 @@ def embed_history(h: dict | None, doc: dict, links: list[dict] | None = None) ->
         out = {"rev": e["rev"], "date": e.get("date", ""), "built": e.get("built", "")}
         if "screens" in e:   # a design's {artboard id: screen hash}; the HTML stays in the history file (?rev=)
             out["screens"] = e["screens"]
+        if "kit" in e:   # {artboard id: hash of the local files its screen loads} (screen_deps)
+            out["kit"] = e["kit"]
         if e.get("links"):
             out["links"] = e["links"]
         if not (idx == len(h["revs"]) - 1 and e["rev"] == cur_rev):   # the current rev is the page's own doc
